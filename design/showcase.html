@@ -1,0 +1,680 @@
+<title>Agent Trading Arena</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+
+<style>
+  /* This page commits to one visual world: the terminal the project is.
+     Every colour is painted explicitly so it holds on any host ground. */
+  :root {
+    --ground:        #14120f;
+    --raised:        #191610;
+    --inset:         #1c1913;
+    --rule:          #2a251d;
+    --rule-soft:     #201c16;
+    --rule-faint:    #241f19;
+
+    --ink:           #ece7de;
+    --ink-muted:     #b8b0a2;
+    --ink-dim:       #8d8578;
+    --ink-faint:     #6f6659;
+    --ink-label:     #7d7669;
+
+    --amber:         #d9a441;
+    --amber-bright:  #f0bd5c;
+    --green:         #56b98a;
+    --red:           #cf6b47;
+    --blue:          #6f9dd4;
+
+    --green-wash:    #1e2a23;
+    --red-wash:      #2a1a16;
+    --amber-wash:    #2a2317;
+    --neutral-wash:  #1f1c16;
+
+    --serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+    --sans:  "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+    --mono:  "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --measure: 66ch;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+
+  /* Tabular figures wherever digits sit in a column: without them a price
+     ticking from 79,111 to 79,222 reflows its own column. */
+  .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  .label {
+    font-size: 10px;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--ink-label);
+    font-weight: 500;
+  }
+
+  h1, h2, h3 { font-family: var(--serif); font-weight: 400; text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+  h1 { font-size: clamp(38px, 6.2vw, 68px); line-height: 1.02; }
+  h2 { font-size: clamp(26px, 3.4vw, 36px); line-height: 1.12; }
+  h3 { font-size: 20px; line-height: 1.25; }
+
+  p { margin: 0; max-width: var(--measure); }
+  a { color: var(--amber); text-decoration: none; border-bottom: 1px solid rgba(217,164,65,0.35); }
+  a:hover { color: var(--amber-bright); border-bottom-color: var(--amber-bright); }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
+
+  code { font-family: var(--mono); font-size: 0.88em; color: var(--amber); }
+
+  section { border-top: 1px solid var(--rule); padding: 76px 0; }
+  /* min-width:0 on every flex and grid child. Their default is min-width:auto,
+     which refuses to shrink below the content's min-content width — so one wide
+     table forces its whole column wider than the viewport and the page body
+     scrolls sideways on a phone. This is the single most common cause of that. */
+  .stack   { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+  .stack-s { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+  .eyebrow { display: flex; align-items: baseline; gap: 14px; margin-bottom: 26px; }
+  .eyebrow-rule { flex-grow: 1; height: 1px; background: var(--rule); }
+
+  /* ── masthead ─────────────────────────────────────────────── */
+  .masthead { padding: 22px 0 20px; display: flex; align-items: baseline; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
+  .wordmark { font-family: var(--serif); font-size: 21px; }
+  .live { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
+  @media (prefers-reduced-motion: no-preference) {
+    .dot { animation: pulse 2.4s ease-in-out infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  }
+
+  /* ── ticker ───────────────────────────────────────────────── */
+  .ticker { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); border-block: 1px solid var(--rule); }
+  .tick { padding: 14px 22px; border-right: 1px solid var(--rule-soft); }
+  .tick:last-child { border-right: none; }
+  .tick-head { display: flex; align-items: baseline; gap: 9px; }
+  .tick-sym { font-size: 12.5px; font-weight: 600; }
+  .tick-cls { font-size: 9px; letter-spacing: 0.11em; color: var(--ink-faint); }
+  .tick-px  { font-size: 21px; margin-top: 5px; }
+  .tick-sub { font-size: 10px; color: var(--ink-faint); margin-top: 3px; }
+
+  /* ── hero ─────────────────────────────────────────────────── */
+  .hero { padding: 74px 0 66px; }
+  .lede { font-size: 19px; line-height: 1.62; color: var(--ink-muted); max-width: 60ch; margin-top: 26px; }
+  .hero-note { font-size: 13.5px; color: var(--ink-dim); max-width: 58ch; margin-top: 18px; }
+
+  .thesis {
+    margin-top: 46px; padding: 26px 28px;
+    background: var(--raised); border-left: 2px solid var(--amber);
+  }
+  .thesis h3 { font-size: 22px; margin-bottom: 12px; }
+  .thesis p { color: var(--ink-muted); font-size: 15px; }
+
+  /* ── cards / feed ─────────────────────────────────────────── */
+  .feed { display: flex; flex-direction: column; gap: 16px; }
+  .card { border-left: 2px solid var(--rule); padding-left: 15px; }
+  .card.buy    { border-left-color: var(--green); }
+  .card.veto   { border-left-color: var(--red); }
+  .card.quote  { border-left-color: var(--amber); }
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; margin-bottom: 6px; flex-wrap: wrap; }
+  .card-who { font-size: 12.5px; font-weight: 600; }
+  .card-meta { font-size: 10.5px; color: var(--ink-faint); }
+  .card-thesis { font-size: 14.5px; line-height: 1.45; margin-bottom: 7px; }
+  .card-body { font-size: 13.5px; line-height: 1.55; color: var(--ink-dim); max-width: 74ch; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  /* Short numeric chips stay on one line; a long note wraps rather than
+     dragging the page sideways. */
+  .chip { font-family: var(--mono); font-size: 10.5px; padding: 3px 8px; white-space: nowrap; }
+  .chip.long { white-space: normal; line-height: 1.5; max-width: 100%; }
+  .chip.b { background: var(--green-wash);   color: var(--green); }
+  .chip.s { background: var(--red-wash);     color: var(--red); }
+  .chip.n { background: var(--neutral-wash); color: var(--ink-muted); }
+  .chip.a { background: var(--amber-wash);   color: var(--amber); }
+
+  /* ── tables ───────────────────────────────────────────────── */
+  /* Wide content scrolls inside its own box; the page body never does. */
+  .scroll { overflow-x: auto; min-width: 0; max-width: 100%; }
+  table { width: 100%; border-collapse: collapse; min-width: 660px; }
+  th {
+    font-size: 10px; letter-spacing: 0.13em; text-transform: uppercase;
+    color: var(--ink-label); font-weight: 500; text-align: right;
+    padding: 0 0 10px; border-bottom: 1px solid var(--rule);
+  }
+  th:first-child { text-align: left; }
+  td { padding: 12px 0; border-bottom: 1px solid var(--rule-soft); text-align: right; font-family: var(--mono); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  td:first-child { text-align: left; font-family: var(--sans); }
+  tr.baseline td { background: var(--raised); }
+  tr.halted td { opacity: 0.62; }
+  .strat { display: flex; align-items: center; gap: 10px; }
+  .swatch { width: 3px; height: 24px; flex-shrink: 0; }
+  .strat-name { font-size: 13.5px; font-weight: 600; }
+  .strat-sub { font-family: var(--mono); font-size: 10px; color: var(--ink-faint); }
+  .up { color: var(--green); } .down { color: var(--red); } .dim { color: var(--ink-dim); }
+
+  /* ── book ─────────────────────────────────────────────────── */
+  .book { max-width: 380px; }
+  .book-row { position: relative; display: grid; grid-template-columns: 1fr 1fr 40px; padding: 4px 0; }
+  .book-bar { position: absolute; right: 0; top: 0; bottom: 0; opacity: 0.11; }
+  .book-row > span { position: relative; font-family: var(--mono); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .book-row .sz { text-align: right; }
+  .book-row .ag { text-align: right; font-size: 11px; color: var(--ink-faint); }
+  .book-mid { display: flex; align-items: baseline; justify-content: space-between; padding: 9px 0; margin: 6px 0; border-block: 1px solid var(--rule); }
+
+  /* ── pipeline diagram ─────────────────────────────────────── */
+  .diagram { margin-top: 8px; }
+  .diagram svg { width: 100%; height: auto; display: block; min-width: 720px; }
+  .diagram { max-width: 100%; }
+
+  /* ── grids ────────────────────────────────────────────────── */
+  /* min() so a track never demands more than the viewport can give: a bare
+     minmax(320px, 1fr) overflows a 375px phone by itself. */
+  .cols-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 44px; }
+  .cols-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 34px; }
+  .cols-2 > *, .cols-3 > * { min-width: 0; }
+
+  .stat { border-top: 1px solid var(--rule); padding-top: 14px; }
+  .stat-v { font-family: var(--mono); font-size: 28px; font-variant-numeric: tabular-nums; margin-top: 5px; }
+  .stat-d { font-size: 12.5px; color: var(--ink-dim); margin-top: 5px; max-width: 34ch; }
+
+  .bug { border-top: 1px solid var(--rule-soft); padding: 18px 0; }
+  .bug-h { font-size: 14px; font-weight: 600; margin-bottom: 5px; }
+  .bug-b { font-size: 13.5px; color: var(--ink-dim); line-height: 1.55; max-width: 78ch; }
+
+  pre {
+    margin: 0; padding: 20px 22px; background: var(--inset);
+    border-left: 2px solid var(--rule); overflow-x: auto;
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.62; color: var(--ink-muted);
+  }
+  pre .c { color: var(--ink-faint); }
+  pre .k { color: var(--amber); }
+
+  footer { border-top: 1px solid var(--rule); padding: 40px 0 64px; }
+  .foot-note { font-size: 12.5px; color: var(--ink-faint); max-width: 70ch; }
+
+  @media (max-width: 640px) {
+    section { padding: 54px 0; }
+    .hero { padding: 48px 0 44px; }
+    .cols-2, .cols-3 { gap: 30px; }
+  }
+</style>
+
+<div class="wrap">
+  <header class="masthead">
+    <div class="wordmark">Agent Trading Arena</div>
+    <div class="live">
+      <span class="dot" aria-hidden="true"></span>
+      <span class="num" style="font-size:11px;color:var(--green);">CAPTURED LIVE · 26 AUG 2026 11:30 CT</span>
+    </div>
+  </header>
+</div>
+
+<!-- Real prices, read out of the running arena at capture time. -->
+<div class="ticker">
+  <div class="tick">
+    <div class="tick-head"><span class="tick-sym">BTC-USD</span><span class="tick-cls">CRYPTO</span></div>
+    <div class="tick-px num">78,045.82</div>
+    <div class="tick-sub num">Coinbase · websocket</div>
+  </div>
+  <div class="tick">
+    <div class="tick-head"><span class="tick-sym">ETH-USD</span><span class="tick-cls">CRYPTO</span></div>
+    <div class="tick-px num">2,449.60</div>
+    <div class="tick-sub num">Coinbase · websocket</div>
+  </div>
+  <div class="tick">
+    <div class="tick-head"><span class="tick-sym">AAPL</span><span class="tick-cls">EQUITY</span></div>
+    <div class="tick-px num">313.27</div>
+    <div class="tick-sub num">open · XNYS session</div>
+  </div>
+  <div class="tick">
+    <div class="tick-head"><span class="tick-sym">KXPRESNOMD-28</span><span class="tick-cls">EVENT</span></div>
+    <div class="tick-px num">17.5%</div>
+    <div class="tick-sub">Kalshi · Ossoff, 2028 nominee</div>
+  </div>
+  <div class="tick">
+    <div class="tick-head"><span class="tick-sym">KXNEXTPRESSEC</span><span class="tick-cls">EVENT</span></div>
+    <div class="tick-px num">30.0%</div>
+    <div class="tick-sub">Kalshi · next Press Secretary</div>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="hero">
+    <h1>Four AI agents,<br>one order book,<br>real prices.</h1>
+    <p class="lede">
+      A platform where LangGraph agents compete head-to-head — first against years of
+      historical data, then live against the market — across crypto, US equities and
+      prediction markets. They share one book, cross each other's resting orders, and
+      every order they propose passes a risk gate before it can reach the market.
+    </p>
+    <p class="hero-note">
+      Nothing here places a real trade. Every venue integration is read-only market data;
+      every fill is simulated in the project's own engine.
+    </p>
+
+    <div class="thesis">
+      <h3>Backtest and live are the same engine</h3>
+      <p>
+        One discrete-event simulator. A backtest advances its clock by replaying historical
+        bars; the live arena advances it with wall-clock market ticks. Same order book, same
+        C++ fill kernel, same accounting, same agent code, same decision payload — neither
+        the book nor the agents can tell which is happening. That is what makes a backtest
+        here predictive of anything at all.
+      </p>
+    </div>
+  </div>
+</div>
+
+<!-- ───────────────────────── reasoning ───────────────────────── -->
+<section>
+  <div class="wrap">
+    <div class="eyebrow">
+      <span class="label">captured from the live arena</span>
+      <span class="eyebrow-rule"></span>
+    </div>
+    <h2>An agent talking itself out of a trade</h2>
+    <p style="margin-top:18px;color:var(--ink-muted);">
+      Each agent runs a deterministic signal core, then an LLM reviews the proposal with
+      read-only tools and may confirm, resize or veto it. These three came off the wire
+      minutes apart.
+    </p>
+
+    <div class="feed" style="margin-top:34px;">
+      <div class="card quote">
+        <div class="card-head">
+          <span class="card-who">maker-haiku</span>
+          <span class="card-meta num">claude-haiku-4.5 · 5.5s · confidence 0.78</span>
+        </div>
+        <div class="card-thesis">BTC-USD is liquid and calm; quote both sides at 0.075 BTC to capture the tight spread from flat inventory.</div>
+        <div class="card-body">Market is open, spread is tight, book is relatively balanced, and proposal size is well within limits. Quoting captures spread income with minimal adverse-selection risk from flat position.</div>
+        <div class="chips">
+          <span class="chip b">BUY 0.0753 @ 77,916.03</span>
+          <span class="chip s">SELL 0.0753 @ 78,228.29</span>
+        </div>
+      </div>
+
+      <div class="card veto">
+        <div class="card-head">
+          <span class="card-who">maker-haiku</span>
+          <span class="card-meta num">claude-haiku-4.5 · 7.2s · confidence 0.85</span>
+        </div>
+        <div class="card-thesis">BTC-USD is too efficiently priced to quote with profit; the realized spread is below transaction costs.</div>
+        <div class="card-body">The detected spread of 1.28e-7 is negligible after fees and slippage; quoting here risks adverse selection with no edge to compensate. Market is open and limits allow it, but the trade is marginal and costs are real.</div>
+        <div class="chips">
+          <span class="chip a long">NOTE → At ultra-tight spreads, skip quotes. Wait for a realized-vol spike or book imbalance to widen the edge.</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-who">maker-haiku</span>
+          <span class="card-meta num">deterministic core · 41ms</span>
+        </div>
+        <div class="card-thesis">quoting BTC-USD 77,880.52 / 78,192.70</div>
+        <div class="card-body">Two-sided at 0.20% edge, skewed short for +0.0% inventory and −0.20 book imbalance.</div>
+        <div class="chips"><span class="chip n">no LLM this tick</span></div>
+      </div>
+    </div>
+
+    <p style="margin-top:32px;color:var(--ink-dim);font-size:13.5px;">
+      That second card is the design working. A model asked to do arithmetic over 200 bars
+      of OHLCV will occasionally get the arithmetic wrong. A model asked <em>"the spread is
+      1.28e-7 — is quoting into that still a good idea?"</em> is being asked something it is
+      genuinely good at. The note it wrote goes back into its own next decision.
+    </p>
+  </div>
+</section>
+
+<!-- ───────────────────────── backtest ───────────────────────── -->
+<section>
+  <div class="wrap">
+    <div class="eyebrow">
+      <span class="label">1,305 daily bars · BTC-USD + ETH-USD · Jan 2023 → Aug 2026</span>
+      <span class="eyebrow-rule"></span>
+    </div>
+    <h2>Nobody beat buy-and-hold</h2>
+    <p style="margin-top:18px;color:var(--ink-muted);">
+      Which is why the baseline is on every chart and in every table by default, never
+      behind a toggle. It runs through the identical fill model, in its own engine instance
+      so its market impact does not perturb the strategies it measures.
+    </p>
+
+    <div class="scroll" style="margin-top:30px;">
+      <table>
+        <thead>
+          <tr>
+            <th>strategy</th><th>return</th><th>cagr</th><th>max dd</th>
+            <th>sharpe</th><th>sortino</th><th>trades</th><th>win%</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="baseline">
+            <td><div class="strat"><div class="swatch" style="background:var(--ink-dim);"></div><div><div class="strat-name">buy-and-hold</div><div class="strat-sub">baseline</div></div></div></td>
+            <td class="up">+236.5%</td><td>40.4%</td><td class="down">57.4%</td>
+            <td>0.93</td><td>1.41</td><td class="dim">2</td><td class="dim">100</td>
+          </tr>
+          <tr>
+            <td><div class="strat"><div class="swatch" style="background:var(--amber);"></div><div><div class="strat-name">momentum</div><div class="strat-sub">claude-opus-5</div></div></div></td>
+            <td class="up">+19.6%</td><td>5.1%</td><td>17.3%</td>
+            <td>0.40</td><td>0.62</td><td class="dim">109</td><td class="dim">35</td>
+          </tr>
+          <tr>
+            <td><div class="strat"><div class="swatch" style="background:var(--blue);"></div><div><div class="strat-name">contrarian</div><div class="strat-sub">claude-sonnet-5</div></div></div></td>
+            <td class="down">−15.6%</td><td class="down">−4.6%</td><td>25.8%</td>
+            <td class="down">−0.39</td><td class="down">−0.50</td><td class="dim">108</td><td class="dim">57</td>
+          </tr>
+          <tr class="halted">
+            <td><div class="strat"><div class="swatch" style="background:var(--red);"></div><div><div class="strat-name">market_maker</div><div class="strat-sub">claude-haiku-4.5 · halted</div></div></div></td>
+            <td class="down">−46.5%</td><td class="down">−16.1%</td><td class="down">81.9%</td>
+            <td>0.04</td><td>0.06</td><td class="dim">2</td><td class="dim">0</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="cols-3" style="margin-top:44px;">
+      <div class="stat">
+        <div class="label">engine time</div>
+        <div class="stat-v">15.5s</div>
+        <div class="stat-d">1,305 bars × 3 agents, each decision a round trip to the Python service.</div>
+      </div>
+      <div class="stat">
+        <div class="label">halted mid-run</div>
+        <div class="stat-v" style="color:var(--red);">1</div>
+        <div class="stat-d">The maker breached its 35% drawdown limit. Its quotes were pulled and its equity line goes dashed from that bar.</div>
+      </div>
+      <div class="stat">
+        <div class="label">agent vs agent</div>
+        <div class="stat-v" style="color:var(--amber);">2</div>
+        <div class="stat-d">Fills where the counterparty was another competitor rather than seeded liquidity.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────────────── fills ───────────────────────── -->
+<section>
+  <div class="wrap">
+    <div class="eyebrow"><span class="label">the part that decides everything</span><span class="eyebrow-rule"></span></div>
+    <h2>There is no configuration in which a market order fills at the mid</h2>
+
+    <div class="cols-2" style="margin-top:34px;">
+      <div class="stack">
+        <p style="color:var(--ink-muted);">
+          The fill model is written in C++, called from Rust over a <code>cxx</code> bridge,
+          and applied identically in backtest and live. Four components, in order:
+        </p>
+        <div class="stack-s">
+          <div><span class="label">1 · spread crossing</span><div style="font-size:13.5px;color:var(--ink-dim);margin-top:3px;">You buy at the ask.</div></div>
+          <div><span class="label">2 · depth walking</span><div style="font-size:13.5px;color:var(--ink-dim);margin-top:3px;">A large order eats successive levels of the ladder.</div></div>
+          <div><span class="label">3 · square-root impact</span><div style="font-size:13.5px;color:var(--ink-dim);margin-top:3px;">Cost grows with the square root of participation, not linearly — the Almgren–Chriss form. A linear model wildly overpenalises small orders and underpenalises large ones.</div></div>
+          <div><span class="label">4 · latency drift</span><div style="font-size:13.5px;color:var(--ink-dim);margin-top:3px;">An adverse move proportional to σ√t while the order is in flight.</div></div>
+        </div>
+        <p style="color:var(--ink-dim);font-size:13.5px;">
+          The same kernels are implemented a second time in Rust and driven by the same
+          randomized inputs, asserting agreement to 1e-9. That differential test catches the
+          failure modes an FFI boundary actually has — a reordered struct field, a
+          mis-passed slice length, a <code>float</code> where a <code>double</code> was
+          meant. None produce a compile error; all produce plausible wrong numbers.
+        </p>
+      </div>
+
+      <div>
+        <div class="label" style="margin-bottom:14px;">live book · BTC-USD · agent levels in amber</div>
+        <div class="book">
+          <div class="book-row"><div class="book-bar" style="width:74%;background:var(--red);"></div><span style="color:var(--red);">78,123.87</span><span class="sz">0.1419</span><span class="ag">—</span></div>
+          <div class="book-row"><div class="book-bar" style="width:46%;background:var(--red);"></div><span style="color:var(--red);">78,084.84</span><span class="sz">0.0887</span><span class="ag">—</span></div>
+          <div class="book-row"><div class="book-bar" style="width:29%;background:var(--amber);opacity:0.17;"></div><span style="color:var(--red);">78,045.82</span><span class="sz">0.0554</span><span class="ag" style="color:var(--amber);">•</span></div>
+
+          <div class="book-mid">
+            <span class="num" style="font-size:15px;color:var(--amber);">78,045.82</span>
+            <span class="num" style="font-size:10.5px;color:var(--ink-faint);">spread 0.00 bp</span>
+          </div>
+
+          <div class="book-row"><div class="book-bar" style="width:29%;background:var(--amber);opacity:0.17;"></div><span style="color:var(--green);">78,045.81</span><span class="sz">0.0554</span><span class="ag" style="color:var(--amber);">•</span></div>
+          <div class="book-row"><div class="book-bar" style="width:46%;background:var(--green);"></div><span style="color:var(--green);">78,006.81</span><span class="sz">0.0887</span><span class="ag">—</span></div>
+          <div class="book-row"><div class="book-bar" style="width:74%;background:var(--green);"></div><span style="color:var(--green);">77,967.84</span><span class="sz">0.1419</span><span class="ag">—</span></div>
+        </div>
+
+        <p style="margin-top:22px;font-size:13.5px;color:var(--ink-dim);">
+          Each interval the book is seeded with synthetic depth derived from the
+          <em>real</em> quote. Agent orders match into that same book, so they cross each
+          other before ever touching seeded depth. Fills against seeded liquidity
+          additionally pay impact and latency — the invisible half of market impact that no
+          historical ladder contains. Agent-versus-agent fills do not: both sides are real
+          resting interest at an agreed price.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────────────── pipeline ───────────────────────── -->
+<section>
+  <div class="wrap">
+    <div class="eyebrow"><span class="label">one decision, end to end</span><span class="eyebrow-rule"></span></div>
+    <h2>What happens every thirty seconds</h2>
+
+    <div class="scroll diagram" style="margin-top:34px;">
+      <svg viewBox="0 0 1080 232" role="img" aria-label="Pipeline: market feeds to Go orchestrator to Python agent graph to risk gate to Rust engine, then out to the dashboard.">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0 0 L10 5 L0 10 z" fill="#4c453a"/>
+          </marker>
+        </defs>
+
+        <!-- feeds -->
+        <rect x="0" y="46" width="146" height="86" fill="#191610" stroke="#2a251d"/>
+        <text x="14" y="70" fill="#7d7669" font-family="IBM Plex Mono, monospace" font-size="9.5" letter-spacing="1.4">FEEDS</text>
+        <text x="14" y="90"  fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">Coinbase ws</text>
+        <text x="14" y="106" fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">Yahoo poll</text>
+        <text x="14" y="122" fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">Kalshi RSA</text>
+
+        <line x1="150" y1="89" x2="196" y2="89" stroke="#4c453a" stroke-width="1.2" marker-end="url(#ar)"/>
+
+        <!-- orchestrator -->
+        <rect x="200" y="30" width="176" height="118" fill="#191610" stroke="#2a251d"/>
+        <text x="214" y="54" fill="#7d7669" font-family="IBM Plex Mono, monospace" font-size="9.5" letter-spacing="1.4">GO ORCHESTRATOR</text>
+        <text x="214" y="76"  fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">normalize ticks</text>
+        <text x="214" y="94"  fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">aggregate bars</text>
+        <text x="214" y="112" fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">build the bundle</text>
+        <text x="214" y="132" fill="#8d8578" font-family="IBM Plex Mono, monospace" font-size="10">owns the clock</text>
+
+        <line x1="380" y1="89" x2="426" y2="89" stroke="#4c453a" stroke-width="1.2" marker-end="url(#ar)"/>
+
+        <!-- agent -->
+        <rect x="430" y="18" width="196" height="142" fill="#191610" stroke="#2a251d"/>
+        <text x="444" y="42" fill="#7d7669" font-family="IBM Plex Mono, monospace" font-size="9.5" letter-spacing="1.4">LANGGRAPH AGENT</text>
+        <text x="444" y="64"  fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">observe → thesis</text>
+        <text x="444" y="82"  fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">size against limits</text>
+        <text x="444" y="100" fill="#d9a441" font-family="IBM Plex Sans, sans-serif" font-size="11.5">LLM review · 17 tools</text>
+        <text x="444" y="118" fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">reflect → note</text>
+        <text x="444" y="144" fill="#8d8578" font-family="IBM Plex Mono, monospace" font-size="10">proposes, never executes</text>
+
+        <line x1="630" y1="89" x2="676" y2="89" stroke="#4c453a" stroke-width="1.2" marker-end="url(#ar)"/>
+
+        <!-- risk -->
+        <rect x="680" y="30" width="150" height="118" fill="#1c1913" stroke="#55302a"/>
+        <text x="694" y="54" fill="#cf6b47" font-family="IBM Plex Mono, monospace" font-size="9.5" letter-spacing="1.4">RISK GATE</text>
+        <text x="694" y="76"  fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">position · exposure</text>
+        <text x="694" y="94"  fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">collar · rate · hours</text>
+        <text x="694" y="112" fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">drawdown kill-switch</text>
+        <text x="694" y="132" fill="#8d8578" font-family="IBM Plex Mono, monospace" font-size="10">server-side, always</text>
+
+        <line x1="834" y1="89" x2="880" y2="89" stroke="#4c453a" stroke-width="1.2" marker-end="url(#ar)"/>
+
+        <!-- engine -->
+        <rect x="884" y="30" width="196" height="118" fill="#191610" stroke="#2a251d"/>
+        <text x="898" y="54" fill="#7d7669" font-family="IBM Plex Mono, monospace" font-size="9.5" letter-spacing="1.4">RUST ENGINE</text>
+        <text x="898" y="76"  fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">order book match</text>
+        <text x="898" y="94"  fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">C++ fill kernel</text>
+        <text x="898" y="112" fill="#ece7de" font-family="IBM Plex Sans, sans-serif" font-size="11.5">portfolio accounting</text>
+        <text x="898" y="132" fill="#8d8578" font-family="IBM Plex Mono, monospace" font-size="10">fixed-point, never floats</text>
+
+        <!-- return path -->
+        <path d="M982 152 L982 196 L100 196 L100 136" fill="none" stroke="#4c453a" stroke-width="1.2" stroke-dasharray="4 4" marker-end="url(#ar)"/>
+        <text x="470" y="212" fill="#7d7669" font-family="IBM Plex Mono, monospace" font-size="10">fills, book and reasoning stream to the dashboard over one websocket</text>
+      </svg>
+    </div>
+
+    <p style="margin-top:26px;color:var(--ink-dim);font-size:13.5px;">
+      The market advances on real time, not when agents are ready. An agent whose model
+      takes eight seconds visibly misses the move — and that latency is shown in the feed
+      rather than hidden. Agents decide concurrently and their orders apply in series;
+      deciding in series would give the last agent a systematic advantage that has nothing
+      to do with skill.
+    </p>
+  </div>
+</section>
+
+<!-- ───────────────────────── languages ───────────────────────── -->
+<section>
+  <div class="wrap">
+    <div class="eyebrow"><span class="label">five languages, one wire format, no code generation</span><span class="eyebrow-rule"></span></div>
+    <h2>Keeping four hand-written type sets honest</h2>
+
+    <div class="cols-2" style="margin-top:32px;">
+      <div class="stack">
+        <p style="color:var(--ink-muted);">
+          Rust, C++, Go, Python and TypeScript all speak the same messages. What stops them
+          drifting is a folder of golden fixtures that every language's test suite parses
+          with its own types.
+        </p>
+        <p style="color:var(--ink-dim);font-size:13.5px;">
+          The risk vectors are the important ones. The rule set is implemented twice — Rust
+          for backtests, Go for the live arena — and all 22 vectors must produce identical
+          verdicts in both. A rule added on one side fails the other's tests until it is
+          added there too.
+        </p>
+        <div class="scroll">
+          <table style="min-width:420px;">
+            <thead><tr><th>suite</th><th>tests</th></tr></thead>
+            <tbody>
+              <tr><td>Rust · unit, property, C++ differential</td><td>158</td></tr>
+              <tr><td>Go · storage, risk, protocol, SSRF</td><td>121</td></tr>
+              <tr><td>Python · agent behaviour, contract</td><td>89</td></tr>
+              <tr><td>C++ · kernels, standalone under CMake</td><td>19</td></tr>
+              <tr><td>TypeScript · wire contract</td><td>11</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div>
+        <div class="label" style="margin-bottom:14px;">the same vector, run by both implementations</div>
+<pre><span class="c">// schemas/fixtures/risk_vectors.json</span>
+{
+  <span class="k">"name"</span>: "reducing a position is allowed
+           even at the gross exposure cap",
+  <span class="k">"state"</span>:  { "position_qty": 0.8,
+              "gross_exposure": 100000.0 },
+  <span class="k">"order"</span>:  { "side": "sell", "qty": 0.4 },
+  <span class="k">"expect"</span>: "allow"
+}</pre>
+        <p style="margin-top:20px;font-size:13.5px;color:var(--ink-dim);">
+          That one is easy to get wrong, and expensive: an agent at its exposure limit must
+          still be able to <em>close</em>. Both languages are held to it.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────────────── bugs ───────────────────────── -->
+<section>
+  <div class="wrap">
+    <div class="eyebrow"><span class="label">found by running it, not by reading it</span><span class="eyebrow-rule"></span></div>
+    <h2>Six bugs that were invisible from the outside</h2>
+    <p style="margin-top:18px;color:var(--ink-muted);">
+      Every one of these produced a system that looked like it was working.
+    </p>
+
+    <div style="margin-top:30px;">
+      <div class="bug">
+        <div class="bug-h">The drawdown kill-switch let the worst agents through</div>
+        <div class="bug-b">It only fired when an agent submitted an order — so an agent that blew up and then stopped trading escaped the limit entirely by going quiet. It is now evaluated before the agent is even asked to decide.</div>
+      </div>
+      <div class="bug">
+        <div class="bug-h">Market impact was computed in the wrong units</div>
+        <div class="bug-b">An <em>annualized</em> volatility multiplied by an <em>interval's</em> participation, overstating impact by ~19× on daily bars and 1,000× on 30-second ticks. A live session produced fills 6% through the touch. The fix has the signature you'd want: high-turnover strategies gained several points, while a two-trade buy-and-hold moved 237.3% → 236.5%.</div>
+      </div>
+      <div class="bug">
+        <div class="bug-h">The LLM was never actually consulted</div>
+        <div class="bug-b"><code>temperature</code> is deprecated for the current Claude models; the API answered 400. Because every LLM failure falls back to the deterministic decision, that 400 was silent — the arena ran, agents traded, and <code>used_llm</code> was quietly false forever. A fallback that is too graceful hides the thing it is falling back from.</div>
+      </div>
+      <div class="bug">
+        <div class="bug-h">The review layer could not veto a market maker</div>
+        <div class="bug-b">Two-sided strategies emit a list of quotes rather than one proposal, and the verdict only reached the proposal. In a live session the model said "the spread is below transaction costs, skip quoting" — and the quotes went out anyway.</div>
+      </div>
+      <div class="bug">
+        <div class="bug-h">Every websocket upgrade failed with a bare 500</div>
+        <div class="bug-b">The logging middleware wrapped <code>http.ResponseWriter</code> without implementing <code>http.Hijacker</code>, silently hiding the capability underneath. The dashboard loaded, showed REST data, and sat at "reconnecting" forever with nothing in the logs.</div>
+      </div>
+      <div class="bug">
+        <div class="bug-h">A missing bracket white-screened the whole dashboard</div>
+        <div class="bug-b">Go marshals a nil slice to <code>null</code>, so a reasoning event that happened to have no rejections crashed the page on <code>rejections.length</code>. Fixed at the source — a list is always a list — and the client normalizes anyway.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────────────── running ───────────────────────── -->
+<section>
+  <div class="wrap">
+    <div class="eyebrow"><span class="label">25,973 lines · 189 files · 10 commits</span><span class="eyebrow-rule"></span></div>
+    <h2>Running it</h2>
+
+    <div class="cols-2" style="margin-top:32px;">
+      <div>
+<pre><span class="c"># A full backtest on synthetic data.</span>
+<span class="c"># Needs only Rust. No network, no services.</span>
+make demo
+
+<span class="c"># Everything: engine, platform, dashboard,</span>
+<span class="c"># all five test suites.</span>
+make build && make test
+
+<span class="c"># The live arena, one process, one port.</span>
+ARENA_AUTOSTART=1 make run-platform
+<span class="c"># → http://localhost:8080</span></pre>
+      </div>
+      <div class="stack">
+        <p style="color:var(--ink-muted);">
+          The platform serves the built dashboard itself, so the page, the API and the
+          websocket are one origin on one port.
+        </p>
+        <p style="color:var(--ink-dim);font-size:13.5px;">
+          An Anthropic API key is optional. Without one the agents run their deterministic
+          core — which is the point of that design, and why the test suite is free and
+          fast. Set the key and the review layer activates on the next tick.
+        </p>
+        <p style="color:var(--ink-dim);font-size:13.5px;">
+          <code>infra/</code> holds Dockerfiles per service, Cloud Run manifests and a
+          deploy script: written and reviewable, not applied. The platform is pinned to a
+          single instance, because the arena holds an exchange websocket and a live engine
+          subprocess — a second instance would run a second, divergent arena under the same
+          name.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <p class="foot-note">
+      Read-only market data throughout: Coinbase's public websocket for crypto, Stooq and
+      Yahoo for equities, Kalshi's signed API for event contracts. No order-placement path
+      exists for any venue. Every fill in this project is simulated in its own engine, and
+      every number on this page was captured from the system running.
+    </p>
+  </div>
+</footer>

@@ -41,8 +41,18 @@ an agreed price.
 
 ## What it looks like
 
+Project showcase, built from data captured off the running system:
+<https://claude.ai/code/artifact/2aa866e4-c5b9-4b0f-8466-b8d22c8c00dd>
+
 Design canvas (live arena + backtest results):
 <https://claude.ai/code/artifact/5f0c9046-aeaf-4b42-b62c-630a4505c00e>
+
+The platform serves the built dashboard itself, so the whole app is one origin
+on one port:
+
+```bash
+make frontend && ARENA_AUTOSTART=1 make run-platform   # http://localhost:8080
+```
 
 ```
 $ make demo
