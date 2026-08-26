@@ -53,6 +53,9 @@ type Competitor struct {
 	notes      []model.StrategyNote
 	llmCalls   int
 	decisions  int
+	// Consecutive failed decisions. A third-party agent that has stopped
+	// answering forfeits its place rather than its turn.
+	strikes int
 }
 
 func (c *Competitor) snapshotState() (peak float64, halted bool, reason string) {
@@ -82,6 +85,8 @@ type Options struct {
 	// LLM budget: consult the model every Nth tick. 1 is every tick, which is
 	// what a live arena wants; a larger number is for long unattended runs.
 	LLMEveryNTicks int
+	// How long a third-party webhook agent has to answer.
+	WebhookTimeout time.Duration
 	Logger         *slog.Logger
 }
 
@@ -98,6 +103,8 @@ type Arena struct {
 	competitors []*Competitor
 	feeds       []marketdata.Feed
 	bars        *barBuilder
+	// The shared client for agents running inside our own LangGraph harness.
+	hostedClient agents.Client
 
 	mu        sync.RWMutex
 	running   bool
@@ -127,6 +134,9 @@ func New(
 	if opts.LLMEveryNTicks <= 0 {
 		opts.LLMEveryNTicks = 1
 	}
+	if opts.WebhookTimeout <= 0 {
+		opts.WebhookTimeout = 5 * time.Second
+	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
@@ -138,6 +148,7 @@ func New(
 	}
 }
 
+func (a *Arena) SetHostedClient(c agents.Client)        { a.hostedClient = c }
 func (a *Arena) AddFeed(f marketdata.Feed)              { a.feeds = append(a.feeds, f) }
 func (a *Arena) AddInstrument(i model.Instrument)       { a.instruments = append(a.instruments, i) }
 func (a *Arena) AddCompetitor(c *Competitor)            { a.competitors = append(a.competitors, c) }
@@ -256,6 +267,11 @@ func (a *Arena) loop(ctx context.Context, ticks <-chan model.Tick) {
 	quotePush := time.NewTicker(2 * time.Second)
 	defer quotePush.Stop()
 
+	// Newly registered agents join without a restart. Slower than the tick
+	// because registration is a human-speed event.
+	admission := time.NewTicker(20 * time.Second)
+	defer admission.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -267,6 +283,9 @@ func (a *Arena) loop(ctx context.Context, ticks <-chan model.Tick) {
 
 		case <-quotePush.C:
 			a.pushQuotes(ctx)
+
+		case <-admission.C:
+			a.admitNewAgents(ctx)
 
 		case <-ticker.C:
 			a.pushQuotes(ctx)
@@ -354,9 +373,13 @@ func (a *Arena) runRound(ctx context.Context) {
 	// Agents decide concurrently. They are independent, and running them in
 	// series would mean the last agent sees a market the first one already
 	// moved — a systematic ordering advantage that has nothing to do with skill.
+	a.mu.RLock()
+	competitors := append([]*Competitor(nil), a.competitors...)
+	a.mu.RUnlock()
+
 	var wg sync.WaitGroup
-	results := make([]roundResult, len(a.competitors))
-	for i, c := range a.competitors {
+	results := make([]roundResult, len(competitors))
+	for i, c := range competitors {
 		if c.IsHalted() {
 			continue
 		}
@@ -374,7 +397,7 @@ func (a *Arena) runRound(ctx context.Context) {
 		if res.competitor == nil {
 			continue
 		}
-		a.applyDecision(ctx, a.competitors[i], res, tick)
+		a.applyDecision(ctx, competitors[i], res, tick)
 	}
 
 	a.publishLeaderboard(ctx)
@@ -425,6 +448,10 @@ func (a *Arena) decide(ctx context.Context, c *Competitor, snap *liveengine.Snap
 		c.llmCalls++
 	}
 	c.mu.Unlock()
+
+	// A failed call costs a strike; a good one clears the count. Three in a row
+	// and a third-party agent forfeits its place in the session.
+	a.recordOutcome(ctx, c, decision.Error != nil)
 
 	return roundResult{competitor: c, decision: decision, bundle: bundle}
 }
@@ -615,9 +642,13 @@ func (a *Arena) persistTrades(ctx context.Context, trades []liveengine.Trade) {
 }
 
 func (a *Arena) persistEquity(ctx context.Context, snap *liveengine.Snapshot) {
-	points := make([]model.EquityPoint, 0, len(a.competitors))
+	a.mu.RLock()
+	competitors := append([]*Competitor(nil), a.competitors...)
+	a.mu.RUnlock()
+
+	points := make([]model.EquityPoint, 0, len(competitors))
 	now := time.Now().UnixNano()
-	for _, c := range a.competitors {
+	for _, c := range competitors {
 		state := findAgentState(snap, c.EngineID)
 		if state == nil {
 			continue
@@ -643,13 +674,14 @@ func (a *Arena) persistEquity(ctx context.Context, snap *liveengine.Snapshot) {
 func (a *Arena) Leaderboard() []model.LeaderboardRow {
 	a.mu.RLock()
 	snap := a.lastSnap
+	competitors := append([]*Competitor(nil), a.competitors...)
 	a.mu.RUnlock()
 	if snap == nil {
 		return []model.LeaderboardRow{}
 	}
 
-	rows := make([]model.LeaderboardRow, 0, len(a.competitors))
-	for _, c := range a.competitors {
+	rows := make([]model.LeaderboardRow, 0, len(competitors))
+	for _, c := range competitors {
 		state := findAgentState(snap, c.EngineID)
 		if state == nil {
 			continue
@@ -693,10 +725,11 @@ func (a *Arena) Snapshot() any {
 	tick := a.tick
 	started := a.startedAt
 	running := a.running
+	competitors := append([]*Competitor(nil), a.competitors...)
 	a.mu.RUnlock()
 
-	agentsOut := make([]map[string]any, 0, len(a.competitors))
-	for _, c := range a.competitors {
+	agentsOut := make([]map[string]any, 0, len(competitors))
+	for _, c := range competitors {
 		c.mu.RLock()
 		entry := map[string]any{
 			"agent_id": c.ID, "name": c.Name, "strategy": c.Strategy,

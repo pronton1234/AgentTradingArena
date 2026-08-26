@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -195,8 +196,56 @@ func (w *Webhook) init() {
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
+			Transport: &http.Transport{
+				DialContext: guardedDial,
+				// One connection per agent, closed promptly: these are
+				// third-party endpoints called once every tick, not a service
+				// worth pooling against.
+				MaxIdleConnsPerHost:   1,
+				IdleConnTimeout:       60 * time.Second,
+				TLSHandshakeTimeout:   5 * time.Second,
+				ResponseHeaderTimeout: w.Timeout,
+			},
 		}
 	})
+}
+
+// guardedDial refuses to connect to a private address.
+//
+// Registration already rejects private *literals*, but a public hostname can
+// resolve to 127.0.0.1 or a metadata endpoint — that is DNS rebinding, and it
+// turns "call this agent" into a read of the platform's own internal network.
+// Checking the resolved address at connect time is the only place that closes
+// it, because the resolution can change between registration and any given call.
+func guardedDial(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	var lastErr error = fmt.Errorf("no permitted address for %s", host)
+	for _, ip := range ips {
+		if isBlockedIP(ip.IP) {
+			lastErr = fmt.Errorf("%s resolves to a private address (%s), which is not permitted", host, ip.IP)
+			continue
+		}
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		return conn, nil
+	}
+	return nil, lastErr
+}
+
+func isBlockedIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.String() == "169.254.169.254"
 }
 
 func (w *Webhook) Decide(ctx context.Context, request any) Decision {

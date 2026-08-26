@@ -9,9 +9,11 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +37,9 @@ type Server struct {
 	// Handles WebSocket upgrades.
 	WS http.Handler
 
+	// Per-key request limiter for authenticated routes.
+	Limiter *RateLimiter
+
 	Version string
 	Started time.Time
 }
@@ -57,6 +62,12 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/agents", s.listAgents)
 	mux.HandleFunc("POST /api/agents", s.createAgent)
 	mux.HandleFunc("GET /api/agents/{id}", s.getAgent)
+	mux.HandleFunc("GET /api/agents/{id}/performance", s.agentPerformance)
+	// Authenticated: only the owner, identified by their API key, may change
+	// or withdraw their own agent.
+	mux.HandleFunc("POST /api/agents/me/config", s.requireAgent(s.updateOwnAgent))
+	mux.HandleFunc("POST /api/agents/me/withdraw", s.requireAgent(s.withdrawOwnAgent))
+	mux.HandleFunc("GET /api/agents/me", s.requireAgent(s.getOwnAgent))
 
 	mux.HandleFunc("POST /api/backtests", s.createBacktest)
 	mux.HandleFunc("GET /api/backtests", s.listBacktests)
@@ -226,13 +237,28 @@ func (s *Server) getAgent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a)
 }
 
+// createAgentRequest is the bring-your-own-agent submission.
+//
+// Two models, in the order the brief prescribes. A *hosted* agent runs inside
+// our own LangGraph harness with the submitter's personality prompt and model
+// choice — no sandboxing needed, because no submitted code executes. A
+// *webhook* agent runs on the submitter's own machine and is sent market state
+// over HTTPS; that is more flexible and strictly riskier, so it is gated on the
+// same registration flow plus a signed payload and a hard timeout.
 type createAgentRequest struct {
-	Name       string          `json:"name"`
-	Strategy   string          `json:"strategy"`
-	Kind       string          `json:"kind"`
+	Name     string `json:"name"`
+	Strategy string `json:"strategy"`
+	Kind     string `json:"kind"`
+	// For hosted agents: personality prompt, model, thresholds.
 	Config     json.RawMessage `json:"config"`
 	WebhookURL string          `json:"webhook_url"`
 	OwnerLabel string          `json:"owner_label"`
+}
+
+// The strategies a hosted agent may run. A submitter chooses a graph shape and
+// supplies a personality; they do not supply a graph.
+var hostedStrategies = map[string]bool{
+	"momentum": true, "contrarian": true, "market_maker": true, "event_binary": true,
 }
 
 func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
@@ -253,12 +279,23 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "kind must be hosted or webhook")
 		return
 	}
-	if kind == model.KindWebhook && !strings.HasPrefix(req.WebhookURL, "https://") {
-		writeError(w, http.StatusBadRequest, "a webhook agent needs an https webhook_url")
-		return
+	if kind == model.KindWebhook {
+		if err := validateWebhookURL(req.WebhookURL); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	if req.Strategy == "" {
 		req.Strategy = "momentum"
+	}
+	if kind == model.KindHosted && !hostedStrategies[req.Strategy] {
+		writeError(w, http.StatusBadRequest,
+			"strategy must be one of momentum, contrarian, market_maker, event_binary")
+		return
+	}
+	if len(req.Config) > 8<<10 {
+		writeError(w, http.StatusBadRequest, "config must be under 8KB")
+		return
 	}
 
 	key, hash := NewAPIKey()
@@ -428,6 +465,162 @@ func (s *Server) sessionEquity(w http.ResponseWriter, r *http.Request) {
 		points = []model.EquityPoint{}
 	}
 	writeJSON(w, http.StatusOK, points)
+}
+
+func (s *Server) getOwnAgent(w http.ResponseWriter, r *http.Request, agent *model.Agent) {
+	writeJSON(w, http.StatusOK, agent)
+}
+
+type updateConfigRequest struct {
+	Config json.RawMessage `json:"config"`
+}
+
+// updateOwnAgent lets a submitter retune their agent between sessions.
+//
+// Config only. Renaming would break the leaderboard's history, and changing the
+// strategy would make a name mean two different things across a session — both
+// are re-registrations, not edits.
+func (s *Server) updateOwnAgent(w http.ResponseWriter, r *http.Request, agent *model.Agent) {
+	var req updateConfigRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		return
+	}
+	if len(req.Config) == 0 {
+		writeError(w, http.StatusBadRequest, "config is required")
+		return
+	}
+	if len(req.Config) > 8<<10 {
+		writeError(w, http.StatusBadRequest, "config must be under 8KB")
+		return
+	}
+	if !json.Valid(req.Config) {
+		writeError(w, http.StatusBadRequest, "config is not valid JSON")
+		return
+	}
+	if err := s.Store.UpdateAgentConfig(r.Context(), agent.ID, req.Config); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	agent.Config = req.Config
+	writeJSON(w, http.StatusOK, map[string]any{
+		"agent":  agent,
+		"notice": "Takes effect at the next live session; a running session keeps the config it started with.",
+	})
+}
+
+func (s *Server) withdrawOwnAgent(w http.ResponseWriter, r *http.Request, agent *model.Agent) {
+	if err := s.Store.UpdateAgentStatus(r.Context(), agent.ID, model.StatusDisqualified); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"withdrawn": agent.Name})
+}
+
+// agentPerformance is the public per-agent page: standings plus the record.
+func (s *Server) agentPerformance(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "agent id must be a number")
+		return
+	}
+	agent, err := s.Store.GetAgent(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "no such agent")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	sessionID := r.URL.Query().Get("session")
+	if sessionID == "" && s.Arena != nil {
+		sessionID = s.Arena.SessionID()
+	}
+
+	out := map[string]any{"agent": agent}
+	if sessionID != "" {
+		fills, _ := s.Store.ListFills(r.Context(), sessionID, id, intQuery(r, "limit", 200))
+		equity, _ := s.Store.ListEquity(r.Context(), sessionID, id)
+		notes, _ := s.Store.ListNotes(r.Context(), sessionID, id, 40)
+		out["session_id"] = sessionID
+		out["fills"] = orEmpty[model.Fill](fills)
+		out["equity_curve"] = orEmpty[model.EquityPoint](equity)
+		// The agent's own memory: what it concluded after earlier trades. This
+		// is the most legible evidence that agents adapt within a session.
+		out["strategy_notes"] = orEmpty[model.StrategyNote](notes)
+	}
+	if s.Arena != nil {
+		for _, row := range s.Arena.Leaderboard() {
+			if row.AgentID == id {
+				out["standing"] = row
+				break
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// orEmpty turns a nil slice into an empty one, so the JSON carries `[]` rather
+// than `null` — a browser that assumed a list is a list should not crash.
+func orEmpty[T any](v []T) []T {
+	if v == nil {
+		return []T{}
+	}
+	return v
+}
+
+// validateWebhookURL refuses anything that is not a plain public HTTPS endpoint.
+//
+// A submitted URL is fetched by the server, which makes registration a
+// server-side request forgery primitive unless it is constrained: without these
+// checks anyone could point an "agent" at an internal address and read the
+// response back out of the reasoning feed.
+func validateWebhookURL(raw string) error {
+	if raw == "" {
+		return errors.New("a webhook agent needs a webhook_url")
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("webhook_url is not a URL: %w", err)
+	}
+	if parsed.Scheme != "https" {
+		return errors.New("webhook_url must be https")
+	}
+	host := parsed.Hostname()
+	if host == "" {
+		return errors.New("webhook_url has no host")
+	}
+	if isPrivateHost(host) {
+		return errors.New("webhook_url must be a public address")
+	}
+	if parsed.User != nil {
+		return errors.New("webhook_url must not contain credentials")
+	}
+	return nil
+}
+
+// isPrivateHost blocks loopback, link-local, private ranges and the cloud
+// metadata address. Names are checked too, since `localhost` resolves to
+// loopback without ever looking like an IP.
+func isPrivateHost(host string) bool {
+	lower := strings.ToLower(host)
+	if lower == "localhost" || strings.HasSuffix(lower, ".localhost") ||
+		strings.HasSuffix(lower, ".internal") || strings.HasSuffix(lower, ".local") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		// A public-looking name can still resolve into a private range. That is
+		// checked again at call time by the webhook client's own dialer;
+		// resolving here would only cache an answer that can change.
+		return false
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+		return true
+	}
+	// The cloud metadata endpoint, which is neither loopback nor RFC1918.
+	return ip.String() == "169.254.169.254"
 }
 
 // --- helpers ---------------------------------------------------------------

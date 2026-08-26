@@ -25,6 +25,7 @@ type Store interface {
 	GetAgentByName(ctx context.Context, name string) (*model.Agent, error)
 	ListAgents(ctx context.Context) ([]model.Agent, error)
 	UpdateAgentStatus(ctx context.Context, id int64, status model.AgentStatus) error
+	UpdateAgentConfig(ctx context.Context, id int64, config json.RawMessage) error
 	// AgentByKeyHash resolves an API key to its owner's agent, for authenticated
 	// routes. Returns ErrNotFound rather than a nil agent so a caller cannot
 	// forget to check.

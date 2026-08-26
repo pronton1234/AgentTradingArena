@@ -101,6 +101,9 @@ func run() error {
 		AgentURL:    cfg.AgentServiceURL,
 		CORSOrigins: cfg.CORSOrigins,
 		WS:          hub,
+		// 120 authenticated requests a minute per key: enough for an owner to
+		// poll their agent's standing, far short of monopolising the service.
+		Limiter: api.NewRateLimiter(120, time.Minute),
 		Version:     version,
 		Started:     time.Now(),
 	}
@@ -185,6 +188,7 @@ func startArena(
 		KalshiKeyID:    cfg.KalshiAPIKeyID,
 		KalshiKeyPath:  cfg.KalshiPrivateKey,
 		KalshiMarkets:  2,
+		WebhookTimeout: 5 * time.Second,
 		Logger:         log,
 	}, st, hub, catalog, log)
 	if err != nil {

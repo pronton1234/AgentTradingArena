@@ -245,6 +245,14 @@ func (s *SQLite) UpdateAgentStatus(ctx context.Context, id int64, status model.A
 	return err
 }
 
+func (s *SQLite) UpdateAgentConfig(ctx context.Context, id int64, config json.RawMessage) error {
+	if len(config) == 0 {
+		config = json.RawMessage(`{}`)
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE agents SET config = ? WHERE id = ?`, string(config), id)
+	return err
+}
+
 // --- sessions --------------------------------------------------------------
 
 func (s *SQLite) CreateSession(ctx context.Context, sess *model.Session) error {

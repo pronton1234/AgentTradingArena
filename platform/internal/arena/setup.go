@@ -43,6 +43,9 @@ type SetupConfig struct {
 	TickInterval   time.Duration
 	StartingCash   float64
 	LLMEveryNTicks int
+	// How long a third-party webhook agent has to answer before it forfeits
+	// its turn.
+	WebhookTimeout time.Duration
 
 	CryptoSymbols []string
 	EquitySymbols []string
@@ -74,6 +77,7 @@ func Build(
 		TickInterval:   cfg.TickInterval,
 		StartingCash:   cfg.StartingCash,
 		LLMEveryNTicks: cfg.LLMEveryNTicks,
+		WebhookTimeout: cfg.WebhookTimeout,
 		Logger:         log,
 	})
 
@@ -137,6 +141,7 @@ func Build(
 	if err := client.Health(ctx); err != nil {
 		return nil, fmt.Errorf("agent service is not ready: %w", err)
 	}
+	a.SetHostedClient(client)
 
 	for i, ref := range DefaultReferenceAgents() {
 		agent, err := st.GetAgentByName(ctx, ref.Name)
