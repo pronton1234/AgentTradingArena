@@ -1,0 +1,143 @@
+{
+  "session_id": "contract-fixture",
+  "agent_id": 3,
+  "agent_name": "momentum-opus",
+  "strategy": "momentum",
+  "mode": "live",
+  "ts": 1735689600000000000,
+  "tick": 142,
+  "instruments": [
+    {
+      "symbol": "BTC-USD",
+      "class": "crypto",
+      "settlement": "continuous",
+      "tick_size": 0.01,
+      "lot_size": 1e-8,
+      "venue": "COINBASE",
+      "is_open": true
+    },
+    {
+      "symbol": "AAPL",
+      "class": "equity",
+      "settlement": "continuous",
+      "tick_size": 0.01,
+      "lot_size": 1.0,
+      "venue": "XNAS",
+      "is_open": false
+    },
+    {
+      "symbol": "KXBTCD-25JAN01-B100000",
+      "class": "event",
+      "settlement": "binary",
+      "tick_size": 0.01,
+      "lot_size": 1.0,
+      "venue": "KALSHI",
+      "is_open": true,
+      "event_title": "Will BTC close above $100,000 on Jan 1?",
+      "expiry": 1735776000000000000
+    }
+  ],
+  "quotes": [
+    { "symbol": "BTC-USD", "bid": 94950.12, "ask": 95049.88, "last": 95000.0, "volume": 1834.55, "spread_frac": 0.00105 },
+    { "symbol": "AAPL", "bid": 243.1, "ask": 243.14, "last": 243.12, "volume": 0.0, "spread_frac": 0.000165 },
+    { "symbol": "KXBTCD-25JAN01-B100000", "bid": 0.31, "ask": 0.34, "last": 0.32, "volume": 4200.0, "spread_frac": 0.0923 }
+  ],
+  "history": [
+    ["BTC-USD", [
+      { "ts": 1735686000000000000, "open": 94100.0, "high": 94800.0, "low": 93950.0, "close": 94620.0, "volume": 512.3 },
+      { "ts": 1735687800000000000, "open": 94620.0, "high": 95210.0, "low": 94500.0, "close": 95000.0, "volume": 604.9 }
+    ]],
+    ["AAPL", [
+      { "ts": 1735603200000000000, "open": 241.5, "high": 244.0, "low": 241.1, "close": 243.12, "volume": 41230000.0 }
+    ]]
+  ],
+  "technicals": [
+    ["BTC-USD", {
+      "last": 95000.0,
+      "sma_fast": 94310.5,
+      "sma_slow": 91880.25,
+      "ema_fast": 94520.75,
+      "ema_slow": 92440.1,
+      "rsi": 63.4,
+      "atr": 1420.8,
+      "zscore": 1.42,
+      "realized_vol": 0.58,
+      "momentum": 0.0341,
+      "bollinger_upper": 96800.0,
+      "bollinger_lower": 89100.0,
+      "trend_strength": 0.0264
+    }],
+    ["AAPL", {
+      "last": 243.12,
+      "sma_fast": 241.9,
+      "sma_slow": 238.4,
+      "ema_fast": null,
+      "ema_slow": null,
+      "rsi": null,
+      "atr": null,
+      "zscore": 0.61,
+      "realized_vol": null,
+      "momentum": 0.0093,
+      "bollinger_upper": null,
+      "bollinger_lower": null,
+      "trend_strength": 0.0147
+    }]
+  ],
+  "books": [
+    {
+      "symbol": "BTC-USD",
+      "bids": [ { "price": 94950.12, "qty": 3.5 }, { "price": 94900.0, "qty": 8.2 } ],
+      "asks": [ { "price": 95049.88, "qty": 2.9 }, { "price": 95100.0, "qty": 7.4 } ]
+    }
+  ],
+  "portfolio": {
+    "cash": 42150.33,
+    "equity": 104820.11,
+    "starting_cash": 100000.0,
+    "realized_pnl": 3120.4,
+    "unrealized_pnl": 1699.71,
+    "gross_exposure": 62669.78,
+    "net_exposure": 62669.78,
+    "fees_paid": 84.22,
+    "positions": [
+      {
+        "symbol": "BTC-USD",
+        "qty": 0.6597,
+        "avg_price": 92420.0,
+        "mark": 95000.0,
+        "unrealized_pnl": 1702.03,
+        "realized_pnl": 3120.4,
+        "notional": 62671.5
+      }
+    ]
+  },
+  "open_orders": [
+    { "order_id": 8812, "symbol": "BTC-USD", "side": "sell", "qty": 0.25, "remaining": 0.25, "price": 96500.0, "ts": 1735688000000000000 }
+  ],
+  "recent_trades": [
+    { "ts": 1735686000000000000, "symbol": "BTC-USD", "side": "buy", "qty": 0.3, "price": 92420.0, "fee": 16.64, "realized_pnl": 0.0, "vs_agent": false },
+    { "ts": 1735687800000000000, "symbol": "BTC-USD", "side": "buy", "qty": 0.3597, "price": 94100.0, "fee": 20.31, "realized_pnl": 0.0, "vs_agent": true }
+  ],
+  "risk_limits": {
+    "max_position_notional": 50000.0,
+    "max_gross_exposure": 100000.0,
+    "max_order_notional": 25000.0,
+    "max_orders_per_tick": 5,
+    "max_drawdown_frac": 0.35,
+    "price_collar_frac": 0.1,
+    "allow_short": true,
+    "allowed_symbols": ["BTC-USD", "AAPL", "KXBTCD-25JAN01-B100000"]
+  },
+  "public_trades": [
+    { "ts": 1735687000000000000, "agent_name": "agent-2", "symbol": "BTC-USD", "side": "sell", "qty": 0.1, "price": 94880.0 }
+  ],
+  "leaderboard": [
+    { "agent_name": "momentum-opus", "equity": 104820.11, "return_frac": 0.0482, "sharpe": 1.84, "max_drawdown": 0.061, "num_trades": 7 },
+    { "agent_name": "contrarian-sonnet", "equity": 99110.4, "return_frac": -0.0089, "sharpe": -0.22, "max_drawdown": 0.094, "num_trades": 12 }
+  ],
+  "strategy_notes": [
+    { "ts": 1735600000000000000, "note": "BTC-USD: closed for +412.55. The thesis held; conditions were momentum=0.041, rsi=61.2.", "tag": "worked" }
+  ],
+  "allow_llm": true,
+  "config": { "model": "claude-opus-5", "temperature": 0.3 }
+}

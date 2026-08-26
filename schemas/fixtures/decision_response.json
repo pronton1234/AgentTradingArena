@@ -1,0 +1,27 @@
+{
+  "actions": [
+    { "type": "cancel_order", "order_id": 8812 },
+    {
+      "type": "place_order",
+      "symbol": "BTC-USD",
+      "side": "buy",
+      "qty": 0.1832,
+      "order_type": "limit",
+      "limit_price": 94980.0,
+      "tif": "gtc"
+    },
+    { "type": "write_note", "note": "Adding on the pullback rather than the breakout.", "tag": "sizing" },
+    { "type": "hold" }
+  ],
+  "reasoning": {
+    "thesis": "BTC-USD is trending up +3.41%",
+    "explanation": "Momentum of +3.41% with the fast average well above the slow, and RSI at 63 is strong without being stretched. Adding to the position on a limit just inside the touch rather than paying the spread.",
+    "confidence": 0.68,
+    "signals": { "momentum": 0.0341, "trend_strength": 0.0264, "rsi": 63.4, "position": 0.6597 },
+    "decided_by": "llm_review",
+    "used_llm": true,
+    "model": "claude-opus-5"
+  },
+  "latency_ms": 1842.6,
+  "error": null
+}

@@ -34,3 +34,6 @@ frontend/.vite/
 
 # os
 .DS_Store
+
+# python venv (agents)
+agents/.venv/
