@@ -22,6 +22,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .base import (
     AgentState,
+    can_short,
     cap_exit_qty,
     consult_llm,
     decide_action,
@@ -187,7 +188,7 @@ def size_conviction(state: AgentState) -> AgentState:
     fraction = 0.30 * conviction
 
     side = "buy" if z < 0 else "sell"
-    if side == "sell" and not state["request"].risk_limits.allow_short:
+    if side == "sell" and not can_short(state["request"], symbol):
         return {
             **state,
             "proposal": {"action": "hold", "qty": 0.0},

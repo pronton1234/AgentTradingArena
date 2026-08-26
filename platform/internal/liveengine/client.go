@@ -241,6 +241,20 @@ func (c *Client) Submit(agentID uint32, symbol, side string, qty float64, orderT
 	return out, json.Unmarshal(raw, &out)
 }
 
+// PushBar appends a completed bar to the engine's rolling history.
+//
+// The arena aggregates ticks into bars over its own interval and pushes them
+// here so the engine computes every indicator with the same code the backtest
+// uses. Recomputing them in Go would let a momentum agent see one number live
+// and a different one in a backtest of the identical period.
+func (c *Client) PushBar(symbol string, tsNano int64, o, h, l, cl, volume float64) error {
+	_, err := c.call(map[string]any{
+		"cmd": "bar", "symbol": symbol, "ts": tsNano,
+		"open": o, "high": h, "low": l, "close": cl, "volume": volume,
+	})
+	return err
+}
+
 func (c *Client) Cancel(agentID uint32, orderID uint64) error {
 	_, err := c.call(map[string]any{"cmd": "cancel", "agent_id": agentID, "order_id": orderID})
 	return err
@@ -275,6 +289,7 @@ type InstrumentState struct {
 	LotSize    float64 `json:"lot_size"`
 	Venue      string  `json:"venue"`
 	IsOpen     bool    `json:"is_open"`
+	Shortable  bool    `json:"shortable"`
 	Expiry     *int64  `json:"expiry"`
 	Bid        float64 `json:"bid"`
 	Ask        float64 `json:"ask"`
@@ -283,6 +298,18 @@ type InstrumentState struct {
 	Volume     float64 `json:"volume"`
 	SpreadFrac float64 `json:"spread_frac"`
 	Book       *Book   `json:"book"`
+	// Computed engine-side so every agent sees the same numbers.
+	Technicals json.RawMessage `json:"technicals"`
+	History    []HistoryBar    `json:"history"`
+}
+
+type HistoryBar struct {
+	Ts     int64   `json:"ts"`
+	Open   float64 `json:"open"`
+	High   float64 `json:"high"`
+	Low    float64 `json:"low"`
+	Close  float64 `json:"close"`
+	Volume float64 `json:"volume"`
 }
 
 type Book struct {

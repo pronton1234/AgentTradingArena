@@ -132,6 +132,16 @@ pub struct InstrumentView {
     /// Whether the market is currently open. Equities and futures close; crypto
     /// does not. An agent that ignores this will have its orders rejected.
     pub is_open: bool,
+    /// Whether a short position is permitted in this instrument.
+    ///
+    /// Per-instrument, and not the same thing as the agent's `allow_short`
+    /// limit: you cannot short a Kalshi YES contract at all (you buy NO
+    /// instead), however permissive the agent's own limits are. Without this in
+    /// the bundle an agent has no way to know, and a market maker quoting two
+    /// sides on an event contract simply has half its orders rejected on every
+    /// tick — which is exactly what happened.
+    #[serde(default = "default_shortable")]
+    pub shortable: bool,
     /// For event contracts: the question being resolved and when.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_title: Option<String>,
@@ -257,6 +267,10 @@ pub enum Action {
         #[serde(default)]
         tag: String,
     },
+}
+
+fn default_shortable() -> bool {
+    true
 }
 
 fn empty_object() -> serde_json::Value {

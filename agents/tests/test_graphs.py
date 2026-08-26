@@ -331,3 +331,24 @@ def test_momentum_says_it_is_riding_a_trend_rather_than_seeing_none():
     )
     assert orders(r) == []
     assert "riding" in r.reasoning.thesis, r.reasoning.thesis
+
+
+@pytest.mark.parametrize("strategy", ["momentum", "contrarian", "market_maker", "event_binary"])
+def test_no_agent_tries_to_short_an_instrument_that_forbids_it(strategy):
+    # Shortability is per-instrument and independent of the agent's own
+    # allow_short limit: a Kalshi YES contract cannot be shorted at all. Before
+    # this was in the bundle, the market maker quoted two sides on an event
+    # contract and had every ask rejected on every single tick.
+    r = decide(
+        request(
+            strategy,
+            symbol="KXEVENT-26",
+            asset_class="event",
+            settlement="binary",
+            last=0.40,
+            allow_short=True,
+            technicals={"momentum": -0.20, "zscore": 3.5, "realized_vol": 0.2},
+        )
+    )
+    for o in orders(r):
+        assert o.side != "sell", f"{strategy} tried to short a non-shortable instrument"

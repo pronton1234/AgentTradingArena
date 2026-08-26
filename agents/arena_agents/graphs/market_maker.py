@@ -24,6 +24,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .base import (
     AgentState,
+    can_short,
     cap_exit_qty,
     consult_llm,
     decide_action,
@@ -50,6 +51,11 @@ def observe_book(state: AgentState) -> AgentState:
 
     best_symbol, best_vol, best_tech = "", float("inf"), None
     for symbol in open_market_symbols(request):
+        # Two-sided quoting requires being able to go short. On an instrument
+        # that forbids it, every ask is rejected and the "market maker" is just
+        # a buyer with extra steps.
+        if not can_short(request, symbol):
+            continue
         tech = ctx.technicals(symbol)
         if tech is None:
             continue
@@ -195,11 +201,11 @@ def flatten_inventory(state: AgentState) -> AgentState:
 
 def check_risk(state: AgentState) -> AgentState:
     """Drop any quote leg the limits cannot support."""
-    limits = state["request"].risk_limits
     quotes = [q for q in (state.get("quotes") or []) if float(q.get("qty", 0)) > 0]
 
-    if not limits.allow_short:
-        position = held_qty(state, state.get("symbol", ""))
+    symbol = state.get("symbol", "")
+    if not can_short(state["request"], symbol):
+        position = held_qty(state, symbol)
         kept = []
         for q in quotes:
             if q["side"] == "sell" and q["qty"] > max(0.0, position):

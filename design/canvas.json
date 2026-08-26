@@ -1,0 +1,23 @@
+{
+  "artboards": [
+    { "file": "Main.dc.html", "x": 0, "y": 0, "w": 1440, "h": 1024, "title": "Live Arena" },
+    { "file": "Backtest.dc.html", "x": 1560, "y": 0, "w": 1440, "h": 1024, "title": "Backtest Results" }
+  ],
+  "annotations": [
+    {
+      "id": "direction",
+      "x": 0,
+      "y": -190,
+      "w": 460,
+      "text": "Direction: a trading terminal with editorial character.\nWarm near-black ground, Instrument Serif for section voice,\nIBM Plex Mono for every number (tabular, so columns align).\n\nAccents share chroma and lightness, varying only in hue:\namber = the arena itself, green = long/gain, red = short/loss.\nAmber does double duty as \"an agent is here\" — book levels\nholding agent orders, and agent-vs-agent fills."
+    },
+    {
+      "id": "risk-visible",
+      "x": 1560,
+      "y": -190,
+      "w": 440,
+      "text": "Server-side risk enforcement is a feature of the UI, not\nplumbing hidden behind it. Rejections appear in the same\nfeed as the reasoning, and a halted agent keeps its row —\ndimmed, labelled, with its equity line going dashed at the\nmoment the kill-switch fired.\n\nA viewer should be able to see an agent argue itself into\na trade the platform then refuses."
+    }
+  ],
+  "launch": { "view": "canvas" }
+}

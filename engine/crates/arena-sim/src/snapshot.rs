@@ -122,6 +122,7 @@ pub fn build_request(
             lot_size: inst.lot_size.to_f64(),
             venue: inst.venue.clone(),
             is_open: state.is_open,
+            shortable: inst.shortable,
             event_title: None,
             expiry: inst.expiry,
         });

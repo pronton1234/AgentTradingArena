@@ -115,6 +115,22 @@ def open_market_symbols(request: DecisionRequest) -> list[str]:
     ]
 
 
+def can_short(request: DecisionRequest, symbol: str) -> bool:
+    """Whether a short position in this instrument is possible at all.
+
+    Two independent gates: the agent's own limit, and the instrument itself.
+    An agent that checks only the first will have half its orders rejected on
+    every tick against an event contract, which is not a strategy — it is noise
+    in the reasoning feed.
+    """
+    if not request.risk_limits.allow_short:
+        return False
+    for i in request.instruments:
+        if i.symbol == symbol:
+            return i.shortable
+    return True
+
+
 def consult_llm(state: AgentState) -> AgentState:
     """Let the model review the deterministic proposal.
 

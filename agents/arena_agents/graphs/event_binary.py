@@ -26,6 +26,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .base import (
     AgentState,
+    can_short,
     cap_exit_qty,
     consult_llm,
     decide_action,
@@ -202,7 +203,7 @@ def size_kelly(state: AgentState) -> AgentState:
         price = signals.get("yes_bid") or 0.5
         odds = max(0.05, price)
 
-    if not state["request"].risk_limits.allow_short and side == "sell":
+    if side == "sell" and not can_short(state["request"], symbol):
         return {
             **state,
             "proposal": {"action": "hold", "qty": 0.0},

@@ -57,6 +57,7 @@ def request(
     recent_trades: list[dict[str, Any]] | None = None,
     allow_llm: bool = False,
     expiry: int | None = None,
+    shortable: bool | None = None,
 ) -> DecisionRequest:
     risk = {**BASE_LIMITS, "allow_short": allow_short, "allowed_symbols": [symbol]}
     if limits:
@@ -94,6 +95,8 @@ def request(
                     "lot_size": 0.00000001,
                     "venue": "TEST",
                     "is_open": is_open,
+                    # Event contracts cannot be shorted; everything else can.
+                    "shortable": shortable if shortable is not None else settlement != "binary",
                     "expiry": expiry,
                 }
             ],

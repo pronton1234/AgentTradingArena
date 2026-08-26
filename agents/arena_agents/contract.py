@@ -154,6 +154,10 @@ class InstrumentView(_Lenient):
     lot_size: float = 0.0
     venue: str = ""
     is_open: bool = True
+    # Per-instrument, and not the same as the agent's own allow_short limit:
+    # a Kalshi YES contract cannot be shorted at all, however permissive the
+    # agent's limits are.
+    shortable: bool = True
     event_title: str | None = None
     expiry: int | None = None
 

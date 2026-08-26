@@ -14,8 +14,11 @@
 use anyhow::{anyhow, Context, Result};
 use arena_core::{Instrument, InstrumentId, Notional, OrderKind, Price, Qty, Side, TimeInForce};
 use arena_sim::contract::Mode;
+use arena_sim::data::Bar;
 use arena_sim::engine::{EngineConfig, SimEngine};
 use arena_sim::fillmodel::FillModel;
+use arena_sim::indicators::IndicatorConfig;
+use arena_sim::snapshot::MarketWindow;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -71,6 +74,23 @@ enum Command {
     /// accumulating fills.
     Halt {
         agent_id: u32,
+    },
+    /// Append a completed bar to the rolling history.
+    ///
+    /// The orchestrator aggregates ticks into bars over its own interval and
+    /// pushes them here, so every indicator is computed by the same code the
+    /// backtest uses. Duplicating the indicator math in Go would mean a
+    /// momentum agent could see one number live and a different one in a
+    /// backtest of the identical period.
+    Bar {
+        symbol: String,
+        ts: i64,
+        open: f64,
+        high: f64,
+        low: f64,
+        close: f64,
+        #[serde(default)]
+        volume: f64,
     },
     /// Resolve a binary market and pay out every holder.
     Settle {
@@ -171,10 +191,17 @@ struct Envelope {
 }
 
 /// Run the command loop until stdin closes.
+/// Engine plus the rolling bar history the indicators are computed from.
+struct State {
+    engine: SimEngine,
+    window: MarketWindow,
+    indicators: IndicatorConfig,
+}
+
 pub fn run() -> Result<()> {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
-    let mut engine: Option<SimEngine> = None;
+    let mut engine: Option<State> = None;
 
     for line in stdin.lock().lines() {
         let line = line.context("reading stdin")?;
@@ -216,7 +243,7 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
-fn dispatch(engine: &mut Option<SimEngine>, cmd: Command) -> Result<serde_json::Value> {
+fn dispatch(engine: &mut Option<State>, cmd: Command) -> Result<serde_json::Value> {
     match cmd {
         Command::Init {
             instruments,
@@ -229,30 +256,36 @@ fn dispatch(engine: &mut Option<SimEngine>, cmd: Command) -> Result<serde_json::
                 .map(|(i, spec)| spec.into_instrument(i as u32 + 1))
                 .collect();
             let symbols: Vec<String> = built.iter().map(|i| i.symbol.clone()).collect();
-            *engine = Some(SimEngine::new(
-                built,
-                EngineConfig {
-                    mode: Mode::Live,
-                    fill_params: fill_model.unwrap_or_default(),
-                    enforce_cash,
-                    ..Default::default()
-                },
-            ));
+            *engine = Some(State {
+                engine: SimEngine::new(
+                    built,
+                    EngineConfig {
+                        mode: Mode::Live,
+                        fill_params: fill_model.unwrap_or_default(),
+                        enforce_cash,
+                        ..Default::default()
+                    },
+                ),
+                // Enough history for the slowest indicator several times over.
+                window: MarketWindow::new(400),
+                indicators: IndicatorConfig::default(),
+            });
             Ok(serde_json::json!({ "instruments": symbols }))
         }
 
         Command::Ping => Ok(serde_json::json!({ "pong": true })),
 
         other => {
-            let engine = engine
+            let state = engine
                 .as_mut()
                 .ok_or_else(|| anyhow!("engine not initialised; send an init command first"))?;
-            dispatch_engine(engine, other)
+            dispatch_engine(state, other)
         }
     }
 }
 
-fn dispatch_engine(engine: &mut SimEngine, cmd: Command) -> Result<serde_json::Value> {
+fn dispatch_engine(state: &mut State, cmd: Command) -> Result<serde_json::Value> {
+    let engine = &mut state.engine;
     match cmd {
         Command::RegisterAgent {
             agent_id,
@@ -357,13 +390,54 @@ fn dispatch_engine(engine: &mut SimEngine, cmd: Command) -> Result<serde_json::V
             Ok(serde_json::json!({ "symbol": symbol, "resolved_yes": resolved_yes }))
         }
 
-        Command::Snapshot { depth, since_trade } => Ok(snapshot(engine, depth, since_trade)),
+        Command::Bar {
+            symbol,
+            ts,
+            open,
+            high,
+            low,
+            close,
+            volume,
+        } => {
+            let id = engine
+                .lookup(&symbol)
+                .ok_or_else(|| anyhow!("unknown symbol {symbol}"))?;
+            state.window.push(
+                id,
+                Bar {
+                    ts,
+                    open: Price::from_f64(open),
+                    high: Price::from_f64(high),
+                    low: Price::from_f64(low),
+                    close: Price::from_f64(close),
+                    volume: Qty::from_f64(volume),
+                },
+            );
+            Ok(serde_json::json!({
+                "symbol": symbol,
+                "bars": state.window.bars(id).len(),
+            }))
+        }
+
+        Command::Snapshot { depth, since_trade } => Ok(snapshot(
+            &state.engine,
+            &state.window,
+            &state.indicators,
+            depth,
+            since_trade,
+        )),
 
         Command::Init { .. } | Command::Ping => unreachable!("handled by the caller"),
     }
 }
 
-fn snapshot(engine: &SimEngine, depth: usize, since_trade: usize) -> serde_json::Value {
+fn snapshot(
+    engine: &SimEngine,
+    window: &MarketWindow,
+    indicators: &IndicatorConfig,
+    depth: usize,
+    since_trade: usize,
+) -> serde_json::Value {
     let marks = engine.marks();
 
     let instruments: Vec<serde_json::Value> = engine
@@ -386,6 +460,7 @@ fn snapshot(engine: &SimEngine, depth: usize, since_trade: usize) -> serde_json:
                 "lot_size": inst.lot_size.to_f64(),
                 "venue": inst.venue,
                 "is_open": state.is_open,
+                "shortable": inst.shortable,
                 "expiry": inst.expiry,
                 "bid": state.bid.to_f64(),
                 "ask": state.ask.to_f64(),
@@ -397,6 +472,15 @@ fn snapshot(engine: &SimEngine, depth: usize, since_trade: usize) -> serde_json:
                     "bids": b.bids.iter().map(|l| [l.price.to_f64(), l.qty.to_f64()]).collect::<Vec<_>>(),
                     "asks": b.asks.iter().map(|l| [l.price.to_f64(), l.qty.to_f64()]).collect::<Vec<_>>(),
                 })),
+                "technicals": window.technicals(inst.id, indicators),
+                "history": window.bars(inst.id).iter().rev().take(240).rev().map(|b| serde_json::json!({
+                    "ts": b.ts,
+                    "open": b.open.to_f64(),
+                    "high": b.high.to_f64(),
+                    "low": b.low.to_f64(),
+                    "close": b.close.to_f64(),
+                    "volume": b.volume.to_f64(),
+                })).collect::<Vec<_>>(),
             })
         })
         .collect();

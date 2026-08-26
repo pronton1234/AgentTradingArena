@@ -1,0 +1,266 @@
+// Package agents talks to the things that make trading decisions.
+//
+// Two kinds. Hosted agents run inside our own LangGraph service — the reference
+// agents and, later, bring-your-own-prompt submissions. Webhook agents run on
+// someone else's machine and are sent market state over HTTPS.
+//
+// Both are treated with the same suspicion: a bounded timeout, a bounded
+// response size, and a failure policy that costs the agent its turn rather than
+// the session. A competitor's slow or broken agent must not be able to stall
+// the arena for everyone else.
+package agents
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// Decision is what an agent returns. Field names match the Python service and
+// the Rust engine; schemas/fixtures/decision_response.json is the reference.
+type Decision struct {
+	Actions   []Action  `json:"actions"`
+	Reasoning Reasoning `json:"reasoning"`
+	LatencyMs float64   `json:"latency_ms"`
+	Error     *string   `json:"error"`
+}
+
+type Action struct {
+	Type       string   `json:"type"`
+	Symbol     string   `json:"symbol,omitempty"`
+	Side       string   `json:"side,omitempty"`
+	Qty        float64  `json:"qty,omitempty"`
+	OrderType  string   `json:"order_type,omitempty"`
+	LimitPrice *float64 `json:"limit_price,omitempty"`
+	TIF        string   `json:"tif,omitempty"`
+	OrderID    uint64   `json:"order_id,omitempty"`
+	Note       string   `json:"note,omitempty"`
+	Tag        string   `json:"tag,omitempty"`
+}
+
+type Reasoning struct {
+	Thesis      string          `json:"thesis"`
+	Explanation string          `json:"explanation"`
+	Confidence  float64         `json:"confidence"`
+	Signals     json.RawMessage `json:"signals"`
+	DecidedBy   string          `json:"decided_by"`
+	UsedLLM     bool            `json:"used_llm"`
+	Model       string          `json:"model"`
+}
+
+// Client asks an agent for a decision.
+type Client interface {
+	Decide(ctx context.Context, request any) Decision
+	Describe() string
+}
+
+// HoldDecision is what the platform substitutes when an agent fails.
+func HoldDecision(reason string) Decision {
+	return Decision{
+		Actions: []Action{{Type: "hold"}},
+		Reasoning: Reasoning{
+			Thesis:      "no action",
+			Explanation: reason,
+			DecidedBy:   "platform",
+		},
+	}
+}
+
+// Hosted calls the local LangGraph service.
+type Hosted struct {
+	BaseURL string
+	Timeout time.Duration
+	Log     *slog.Logger
+	client  *http.Client
+	once    sync.Once
+}
+
+func NewHosted(baseURL string, timeout time.Duration, log *slog.Logger) *Hosted {
+	return &Hosted{BaseURL: baseURL, Timeout: timeout, Log: log}
+}
+
+func (h *Hosted) Describe() string { return "hosted:" + h.BaseURL }
+
+func (h *Hosted) init() {
+	h.once.Do(func() {
+		h.client = &http.Client{
+			Timeout: h.Timeout,
+			// Keep connections warm: the arena makes one request per agent per
+			// tick, forever, and a fresh TCP+TLS handshake each time would show
+			// up directly in the latency the UI displays.
+			Transport: &http.Transport{
+				MaxIdleConns:        32,
+				MaxIdleConnsPerHost: 16,
+				IdleConnTimeout:     5 * time.Minute,
+			},
+		}
+	})
+}
+
+func (h *Hosted) Health(ctx context.Context) error {
+	h.init()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.BaseURL+"/health", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("agent service unreachable at %s: %w", h.BaseURL, err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("agent service health check returned HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (h *Hosted) Decide(ctx context.Context, request any) Decision {
+	h.init()
+	started := time.Now()
+
+	body, err := json.Marshal(request)
+	if err != nil {
+		return HoldDecision("could not encode the decision request: " + err.Error())
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.BaseURL+"/decide", bytes.NewReader(body))
+	if err != nil {
+		return HoldDecision(err.Error())
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return withLatency(HoldDecision("agent service call failed: "+err.Error()), started)
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return withLatency(HoldDecision("reading the agent response failed: "+err.Error()), started)
+	}
+	if resp.StatusCode != http.StatusOK {
+		// Include the body: a bare status code across a language boundary says
+		// nothing about which field the other side disliked.
+		return withLatency(HoldDecision(fmt.Sprintf(
+			"agent service returned HTTP %d: %s", resp.StatusCode, truncate(string(raw), 300))), started)
+	}
+
+	var decision Decision
+	if err := json.Unmarshal(raw, &decision); err != nil {
+		return withLatency(HoldDecision("undecodable agent response: "+err.Error()), started)
+	}
+	// Time it ourselves. In a live arena the transport delay is time during
+	// which the market moved, and the agent's self-report excludes it.
+	decision.LatencyMs = float64(time.Since(started).Microseconds()) / 1000
+	return decision
+}
+
+// Webhook calls an agent hosted by someone else.
+type Webhook struct {
+	URL string
+	// Shared secret used to sign the payload, so the receiver can verify the
+	// request really came from the arena.
+	Secret  string
+	Timeout time.Duration
+	Log     *slog.Logger
+	client  *http.Client
+	once    sync.Once
+}
+
+func NewWebhook(url, secret string, timeout time.Duration, log *slog.Logger) *Webhook {
+	return &Webhook{URL: url, Secret: secret, Timeout: timeout, Log: log}
+}
+
+func (w *Webhook) Describe() string { return "webhook:" + w.URL }
+
+func (w *Webhook) init() {
+	w.once.Do(func() {
+		w.client = &http.Client{
+			Timeout: w.Timeout,
+			// Never follow a redirect. A third-party URL that redirects is
+			// either misconfigured or trying to point us somewhere we did not
+			// agree to send data.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	})
+}
+
+func (w *Webhook) Decide(ctx context.Context, request any) Decision {
+	w.init()
+	started := time.Now()
+
+	body, err := json.Marshal(request)
+	if err != nil {
+		return HoldDecision("could not encode the decision request")
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, bytes.NewReader(body))
+	if err != nil {
+		return HoldDecision("invalid webhook URL: " + err.Error())
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "agent-trading-arena/0.1")
+
+	// Sign timestamp + body so a receiver can reject both forged requests and
+	// replayed ones.
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(w.Secret))
+	mac.Write([]byte(timestamp))
+	mac.Write([]byte{'.'})
+	mac.Write(body)
+	req.Header.Set("X-Arena-Timestamp", timestamp)
+	req.Header.Set("X-Arena-Signature", hex.EncodeToString(mac.Sum(nil)))
+
+	resp, err := w.client.Do(req)
+	if err != nil {
+		return withLatency(HoldDecision("webhook call failed: "+err.Error()), started)
+	}
+	defer resp.Body.Close()
+
+	// Cap the response hard. A third party controls this body, and an agent
+	// that streams gigabytes should cost itself its turn, not our memory.
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	if err != nil {
+		return withLatency(HoldDecision("reading the webhook response failed"), started)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return withLatency(HoldDecision(fmt.Sprintf("webhook returned HTTP %d", resp.StatusCode)), started)
+	}
+
+	var decision Decision
+	if err := json.Unmarshal(raw, &decision); err != nil {
+		return withLatency(HoldDecision("undecodable webhook response: "+err.Error()), started)
+	}
+	decision.LatencyMs = float64(time.Since(started).Microseconds()) / 1000
+	return decision
+}
+
+func withLatency(d Decision, started time.Time) Decision {
+	d.LatencyMs = float64(time.Since(started).Microseconds()) / 1000
+	if d.Error == nil && d.Reasoning.DecidedBy == "platform" {
+		msg := d.Reasoning.Explanation
+		d.Error = &msg
+	}
+	return d
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}

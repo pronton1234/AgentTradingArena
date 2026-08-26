@@ -1,0 +1,307 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+  <style>
+    body { margin: 0; font-family: "IBM Plex Sans", system-ui, sans-serif; }
+    a { color: #d9a441; text-decoration: none; }
+    a:hover { color: #f0bd5c; }
+    .num { font-family: "IBM Plex Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+    .lbl { font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: #7d7669; font-weight: 500; }
+  </style>
+</helmet>
+
+<div style="width: 1440px; min-height: 1024px; background: #14120f; color: #ece7de; display: flex; flex-direction: column;">
+
+  <!-- masthead -->
+  <div style="display: flex; align-items: flex-end; justify-content: space-between; padding: 20px 28px 18px; border-bottom: 1px solid #2a251d;">
+    <div>
+      <div style="display: flex; align-items: baseline; gap: 12px;">
+        <span class="lbl">backtest</span>
+        <span class="num" style="font-size: 11px; color: #6f6659;">bt-1787723918-s1Fm1C</span>
+      </div>
+      <div style="font-family: 'Instrument Serif', Georgia, serif; font-size: 29px; margin-top: 5px; letter-spacing: -0.01em;">
+        BTC-USD · ETH-USD <span style="color: #6f6659; font-style: italic;">— three agents against buy-and-hold</span>
+      </div>
+      <div class="num" style="font-size: 11px; color: #7d7669; margin-top: 6px;">
+        1,305 daily bars · 2023-01-01 → 2026-08-24 · $100,000 each · 5.0bp half-spread, 6.0bp taker fee, 0.50 impact, 50ms latency
+      </div>
+    </div>
+    <div style="text-align: right;">
+      <div class="lbl">engine</div>
+      <div class="num" style="font-size: 15px; margin-top: 3px;">28.9s</div>
+    </div>
+  </div>
+
+  <!-- metric tiles -->
+  <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border-bottom: 1px solid #2a251d;">
+    <div style="padding: 16px 20px; border-right: 1px solid #221e18;">
+      <div class="lbl">best agent</div>
+      <div style="font-size: 15px; font-weight: 600; margin-top: 6px;">momentum</div>
+      <div class="num" style="font-size: 20px; color: #56b98a; margin-top: 3px;">+12.7%</div>
+    </div>
+    <div style="padding: 16px 20px; border-right: 1px solid #221e18;">
+      <div class="lbl">buy &amp; hold</div>
+      <div style="font-size: 15px; font-weight: 600; margin-top: 6px; color: #8d8578;">baseline</div>
+      <div class="num" style="font-size: 20px; color: #56b98a; margin-top: 3px;">+237.3%</div>
+    </div>
+    <div style="padding: 16px 20px; border-right: 1px solid #221e18;">
+      <div class="lbl">beat baseline</div>
+      <div style="font-size: 15px; font-weight: 600; margin-top: 6px; color: #8d8578;">none of 3</div>
+      <div class="num" style="font-size: 20px; color: #cf6b47; margin-top: 3px;">0</div>
+    </div>
+    <div style="padding: 16px 20px; border-right: 1px solid #221e18;">
+      <div class="lbl">total fills</div>
+      <div style="font-size: 15px; font-weight: 600; margin-top: 6px; color: #8d8578;">across agents</div>
+      <div class="num" style="font-size: 20px; margin-top: 3px;">782</div>
+    </div>
+    <div style="padding: 16px 20px; border-right: 1px solid #221e18;">
+      <div class="lbl">agent vs agent</div>
+      <div style="font-size: 15px; font-weight: 600; margin-top: 6px; color: #8d8578;">crossed fills</div>
+      <div class="num" style="font-size: 20px; color: #d9a441; margin-top: 3px;">2</div>
+    </div>
+    <div style="padding: 16px 20px;">
+      <div class="lbl">halted</div>
+      <div style="font-size: 15px; font-weight: 600; margin-top: 6px; color: #8d8578;">by risk gate</div>
+      <div class="num" style="font-size: 20px; color: #cf6b47; margin-top: 3px;">1</div>
+    </div>
+  </div>
+
+  <!-- equity curve -->
+  <div style="padding: 22px 28px 10px; border-bottom: 1px solid #2a251d;">
+    <div style="display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16px;">
+      <div style="display: flex; align-items: baseline; gap: 12px;">
+        <span style="font-family: 'Instrument Serif', Georgia, serif; font-size: 19px;">Equity</span>
+        <span class="lbl">log scale · all four through the same fill model</span>
+      </div>
+      <div style="display: flex; gap: 20px;">
+        <div style="display: flex; align-items: center; gap: 7px;"><div style="width: 15px; height: 2px; background: #8d8578;"></div><span class="lbl" style="color: #8d8578;">buy &amp; hold</span></div>
+        <div style="display: flex; align-items: center; gap: 7px;"><div style="width: 15px; height: 2px; background: #d9a441;"></div><span class="lbl" style="color: #8d8578;">momentum</span></div>
+        <div style="display: flex; align-items: center; gap: 7px;"><div style="width: 15px; height: 2px; background: #6f9dd4;"></div><span class="lbl" style="color: #8d8578;">contrarian</span></div>
+        <div style="display: flex; align-items: center; gap: 7px;"><div style="width: 15px; height: 2px; background: #cf6b47;"></div><span class="lbl" style="color: #8d8578;">maker</span></div>
+      </div>
+    </div>
+
+    <svg viewBox="0 0 1384 268" style="width: 100%; height: 268px; display: block;">
+      <g stroke="#241f19" stroke-width="1">
+        <line x1="58" y1="18" x2="1384" y2="18"/>
+        <line x1="58" y1="80" x2="1384" y2="80"/>
+        <line x1="58" y1="142" x2="1384" y2="142"/>
+        <line x1="58" y1="204" x2="1384" y2="204"/>
+        <line x1="58" y1="244" x2="1384" y2="244"/>
+      </g>
+      <g fill="#5c554a" font-size="10" font-family="IBM Plex Mono, monospace">
+        <text x="4" y="22">$340k</text>
+        <text x="4" y="84">$240k</text>
+        <text x="4" y="146">$160k</text>
+        <text x="4" y="208">$110k</text>
+        <text x="4" y="248">$100k</text>
+      </g>
+      <!-- baseline of $100k -->
+      <line x1="58" y1="244" x2="1384" y2="244" stroke="#3d3830" stroke-width="1" stroke-dasharray="2 4"/>
+
+      <!-- buy and hold -->
+      <path d="M58,244 L170,236 L282,198 L394,176 L506,214 L618,152 L730,120 L842,96 L954,138 L1066,86 L1178,58 L1290,42 L1384,54"
+            fill="none" stroke="#8d8578" stroke-width="1.9" stroke-linejoin="round"/>
+      <!-- momentum -->
+      <path d="M58,244 L170,241 L282,232 L394,234 L506,240 L618,228 L730,222 L842,216 L954,226 L1066,214 L1178,208 L1290,203 L1384,206"
+            fill="none" stroke="#d9a441" stroke-width="1.9" stroke-linejoin="round"/>
+      <!-- contrarian -->
+      <path d="M58,244 L170,246 L282,250 L394,247 L506,254 L618,250 L730,256 L842,259 L954,254 L1066,258 L1178,261 L1290,259 L1384,262"
+            fill="none" stroke="#6f9dd4" stroke-width="1.9" stroke-linejoin="round"/>
+      <!-- maker (halted) -->
+      <path d="M58,244 L170,247 L282,252 L394,258 L506,255 L618,261 L730,264"
+            fill="none" stroke="#cf6b47" stroke-width="1.9" stroke-linejoin="round"/>
+      <path d="M730,264 L1384,264" fill="none" stroke="#cf6b47" stroke-width="1.3" stroke-dasharray="3 4" opacity="0.5"/>
+      <circle cx="730" cy="264" r="3.5" fill="#cf6b47"/>
+      <text x="742" y="259" fill="#cf6b47" font-size="9.5" font-family="IBM Plex Sans, sans-serif">halted — 35% drawdown limit</text>
+
+      <g fill="#5c554a" font-size="10" font-family="IBM Plex Mono, monospace">
+        <text x="58" y="264">2023</text>
+        <text x="450" y="264">2024</text>
+        <text x="880" y="264">2025</text>
+        <text x="1300" y="264">2026</text>
+      </g>
+    </svg>
+  </div>
+
+  <!-- drawdown + table -->
+  <div style="display: grid; grid-template-columns: 400px minmax(0, 1fr); flex-grow: 1;">
+
+    <div style="padding: 20px 24px; border-right: 1px solid #2a251d;">
+      <div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px;">
+        <span style="font-family: 'Instrument Serif', Georgia, serif; font-size: 17px;">Drawdown</span>
+        <span class="lbl">from running peak</span>
+      </div>
+      <svg viewBox="0 0 352 150" style="width: 100%; height: 150px; display: block;">
+        <line x1="0" y1="6" x2="352" y2="6" stroke="#241f19"/>
+        <line x1="0" y1="52" x2="352" y2="52" stroke="#241f19"/>
+        <line x1="0" y1="98" x2="352" y2="98" stroke="#241f19"/>
+        <line x1="0" y1="144" x2="352" y2="144" stroke="#241f19"/>
+        <g fill="#5c554a" font-size="9" font-family="IBM Plex Mono, monospace">
+          <text x="2" y="16">0%</text>
+          <text x="2" y="62">−20%</text>
+          <text x="2" y="108">−40%</text>
+          <text x="2" y="150">−60%</text>
+        </g>
+        <path d="M40,6 L70,22 L100,10 L130,64 L160,30 L190,14 L220,8 L250,48 L280,18 L310,8 L340,6 L340,6 L40,6 Z" fill="#8d8578" opacity="0.2"/>
+        <path d="M40,6 L70,22 L100,10 L130,64 L160,30 L190,14 L220,8 L250,48 L280,18 L310,8 L340,6" fill="none" stroke="#8d8578" stroke-width="1.5"/>
+        <path d="M40,6 L70,14 L100,10 L130,26 L160,16 L190,12 L220,10 L250,24 L280,14 L310,9 L340,7" fill="none" stroke="#d9a441" stroke-width="1.6"/>
+        <path d="M40,6 L70,20 L100,38 L130,60 L160,74 L190,82 L220,84 L250,84 L280,84 L310,84 L340,84" fill="none" stroke="#cf6b47" stroke-width="1.6"/>
+        <line x1="0" y1="84" x2="352" y2="84" stroke="#cf6b47" stroke-width="1" stroke-dasharray="2 4" opacity="0.6"/>
+        <text x="248" y="80" fill="#cf6b47" font-size="9" font-family="IBM Plex Sans, sans-serif">risk limit 35%</text>
+      </svg>
+
+      <div style="margin-top: 22px;">
+        <div class="lbl" style="margin-bottom: 11px;">momentum · trade quality</div>
+        <div style="display: flex; flex-direction: column; gap: 9px;">
+          <div style="display: flex; justify-content: space-between; align-items: baseline;">
+            <span style="font-size: 12px; color: #b8b0a2;">Win rate</span>
+            <span class="num" style="font-size: 13px;">45.0%</span>
+          </div>
+          <div style="height: 3px; background: #241f19;"><div style="width: 45%; height: 3px; background: #56b98a;"></div></div>
+          <div style="display: flex; justify-content: space-between; align-items: baseline; margin-top: 5px;">
+            <span style="font-size: 12px; color: #b8b0a2;">Profit factor</span>
+            <span class="num" style="font-size: 13px;">1.34</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: baseline;">
+            <span style="font-size: 12px; color: #b8b0a2;">Avg win / avg loss</span>
+            <span class="num" style="font-size: 13px;">$418 / $260</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: baseline;">
+            <span style="font-size: 12px; color: #b8b0a2;">Fees paid</span>
+            <span class="num" style="font-size: 13px; color: #cf6b47;">−$1,847</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: baseline;">
+            <span style="font-size: 12px; color: #b8b0a2;">LLM calls</span>
+            <span class="num" style="font-size: 13px;">63 / 1,265</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div style="padding: 20px 28px;">
+      <div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px;">
+        <span style="font-family: 'Instrument Serif', Georgia, serif; font-size: 17px;">Results</span>
+        <span class="lbl">annualised at 365 periods · crypto trades every day</span>
+      </div>
+
+      <div style="display: grid; grid-template-columns: minmax(0,1fr) 78px 70px 74px 68px 70px 60px 56px; padding-bottom: 9px; border-bottom: 1px solid #2a251d;">
+        <div class="lbl">strategy</div>
+        <div class="lbl" style="text-align: right;">return</div>
+        <div class="lbl" style="text-align: right;">cagr</div>
+        <div class="lbl" style="text-align: right;">max dd</div>
+        <div class="lbl" style="text-align: right;">sharpe</div>
+        <div class="lbl" style="text-align: right;">sortino</div>
+        <div class="lbl" style="text-align: right;">trades</div>
+        <div class="lbl" style="text-align: right;">win%</div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: minmax(0,1fr) 78px 70px 74px 68px 70px 60px 56px; align-items: center; padding: 12px 0; border-bottom: 1px solid #201c16; background: #191610;">
+        <div style="display: flex; align-items: center; gap: 9px;"><div style="width: 3px; height: 22px; background: #8d8578;"></div><div><div style="font-size: 13px; font-weight: 600;">buy-and-hold</div><div class="num" style="font-size: 10px; color: #6f6659;">baseline</div></div></div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #56b98a;">+237.3%</div>
+        <div class="num" style="font-size: 13px; text-align: right;">40.5%</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #cf6b47;">57.4%</div>
+        <div class="num" style="font-size: 13px; text-align: right;">0.93</div>
+        <div class="num" style="font-size: 13px; text-align: right;">1.41</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #8d8578;">2</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #8d8578;">100</div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: minmax(0,1fr) 78px 70px 74px 68px 70px 60px 56px; align-items: center; padding: 12px 0; border-bottom: 1px solid #201c16;">
+        <div style="display: flex; align-items: center; gap: 9px;"><div style="width: 3px; height: 22px; background: #d9a441;"></div><div><div style="font-size: 13px; font-weight: 600;">momentum</div><div class="num" style="font-size: 10px; color: #6f6659;">claude-opus-5</div></div></div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #56b98a;">+12.7%</div>
+        <div class="num" style="font-size: 13px; text-align: right;">3.4%</div>
+        <div class="num" style="font-size: 13px; text-align: right;">19.2%</div>
+        <div class="num" style="font-size: 13px; text-align: right;">0.29</div>
+        <div class="num" style="font-size: 13px; text-align: right;">0.44</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #8d8578;">109</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #8d8578;">45</div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: minmax(0,1fr) 78px 70px 74px 68px 70px 60px 56px; align-items: center; padding: 12px 0; border-bottom: 1px solid #201c16;">
+        <div style="display: flex; align-items: center; gap: 9px;"><div style="width: 3px; height: 22px; background: #6f9dd4;"></div><div><div style="font-size: 13px; font-weight: 600;">contrarian</div><div class="num" style="font-size: 10px; color: #6f6659;">claude-sonnet-5</div></div></div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #cf6b47;">−19.3%</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #cf6b47;">−5.8%</div>
+        <div class="num" style="font-size: 13px; text-align: right;">28.6%</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #cf6b47;">−0.51</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #cf6b47;">−0.66</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #8d8578;">108</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #8d8578;">30</div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: minmax(0,1fr) 78px 70px 74px 68px 70px 60px 56px; align-items: center; padding: 12px 0; border-bottom: 1px solid #201c16; opacity: 0.66;">
+        <div style="display: flex; align-items: center; gap: 9px;"><div style="width: 3px; height: 22px; background: #cf6b47;"></div><div><div style="font-size: 13px; font-weight: 600;">market_maker</div><div class="num" style="font-size: 10px; color: #6f6659;">claude-haiku-4-5 · halted</div></div></div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #cf6b47;">−46.5%</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #cf6b47;">−16.1%</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #cf6b47;">81.9%</div>
+        <div class="num" style="font-size: 13px; text-align: right;">0.04</div>
+        <div class="num" style="font-size: 13px; text-align: right;">0.06</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #8d8578;">2</div>
+        <div class="num" style="font-size: 13px; text-align: right; color: #8d8578;">0</div>
+      </div>
+
+      <!-- trade log -->
+      <div style="margin-top: 22px;">
+        <div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 11px;">
+          <span style="font-family: 'Instrument Serif', Georgia, serif; font-size: 17px;">Trade log</span>
+          <span class="lbl">momentum · most recent</span>
+        </div>
+        <div style="display: grid; grid-template-columns: 96px 84px 52px 84px 96px 78px 90px; padding-bottom: 7px; border-bottom: 1px solid #2a251d;">
+          <div class="lbl">date</div>
+          <div class="lbl">symbol</div>
+          <div class="lbl">side</div>
+          <div class="lbl" style="text-align: right;">qty</div>
+          <div class="lbl" style="text-align: right;">price</div>
+          <div class="lbl" style="text-align: right;">fee</div>
+          <div class="lbl" style="text-align: right;">realised</div>
+        </div>
+        <div style="display: grid; grid-template-columns: 96px 84px 52px 84px 96px 78px 90px; padding: 8px 0; border-bottom: 1px solid #1c1913;">
+          <div class="num" style="font-size: 12px; color: #b8b0a2;">2026-08-21</div>
+          <div class="num" style="font-size: 12px;">BTC-USD</div>
+          <div class="num" style="font-size: 12px; color: #cf6b47;">SELL</div>
+          <div class="num" style="font-size: 12px; text-align: right;">0.3021</div>
+          <div class="num" style="font-size: 12px; text-align: right;">78,411.02</div>
+          <div class="num" style="font-size: 12px; text-align: right; color: #8d8578;">14.21</div>
+          <div class="num" style="font-size: 12px; text-align: right; color: #56b98a;">+842.10</div>
+        </div>
+        <div style="display: grid; grid-template-columns: 96px 84px 52px 84px 96px 78px 90px; padding: 8px 0; border-bottom: 1px solid #1c1913;">
+          <div class="num" style="font-size: 12px; color: #b8b0a2;">2026-08-14</div>
+          <div class="num" style="font-size: 12px;">ETH-USD</div>
+          <div class="num" style="font-size: 12px; color: #56b98a;">BUY</div>
+          <div class="num" style="font-size: 12px; text-align: right;">6.1140</div>
+          <div class="num" style="font-size: 12px; text-align: right;">2,489.33</div>
+          <div class="num" style="font-size: 12px; text-align: right; color: #8d8578;">9.13</div>
+          <div class="num" style="font-size: 12px; text-align: right; color: #6f6659;">—</div>
+        </div>
+        <div style="display: grid; grid-template-columns: 96px 84px 52px 84px 96px 78px 90px; padding: 8px 0; border-bottom: 1px solid #1c1913;">
+          <div class="num" style="font-size: 12px; color: #b8b0a2;">2026-08-09</div>
+          <div class="num" style="font-size: 12px;">BTC-USD</div>
+          <div class="num" style="font-size: 12px; color: #56b98a;">BUY</div>
+          <div class="num" style="font-size: 12px; text-align: right;">0.3021</div>
+          <div class="num" style="font-size: 12px; text-align: right;">75,624.88</div>
+          <div class="num" style="font-size: 12px; text-align: right; color: #8d8578;">13.71</div>
+          <div class="num" style="font-size: 12px; text-align: right; color: #6f6659;">—</div>
+        </div>
+        <div style="display: grid; grid-template-columns: 96px 84px 52px 84px 96px 78px 90px; padding: 8px 0;">
+          <div class="num" style="font-size: 12px; color: #b8b0a2;">2026-07-28</div>
+          <div class="num" style="font-size: 12px;">ETH-USD</div>
+          <div class="num" style="font-size: 12px; color: #cf6b47;">SELL</div>
+          <div class="num" style="font-size: 12px; text-align: right;">5.8802</div>
+          <div class="num" style="font-size: 12px; text-align: right;">2,301.44</div>
+          <div class="num" style="font-size: 12px; text-align: right; color: #8d8578;">8.12</div>
+          <div class="num" style="font-size: 12px; text-align: right; color: #cf6b47;">−318.44</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+</body>
+</html>

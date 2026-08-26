@@ -15,11 +15,14 @@ import (
 	"time"
 
 	"github.com/pronton1234/agent-trading-arena/platform/internal/api"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/arena"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/config"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/engineproc"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/jobs"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/marketdata"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/model"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/store"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/ws"
 )
 
 const version = "0.1.0"
@@ -88,6 +91,8 @@ func run() error {
 	defer queue.Stop()
 	log.Info("backtest queue started", "workers", cfg.MaxBacktestJobs)
 
+	hub := ws.NewHub(log, cfg.CORSOrigins)
+
 	srv := &api.Server{
 		Store:       st,
 		Queue:       queue,
@@ -95,8 +100,18 @@ func run() error {
 		Log:         log,
 		AgentURL:    cfg.AgentServiceURL,
 		CORSOrigins: cfg.CORSOrigins,
+		WS:          hub,
 		Version:     version,
 		Started:     time.Now(),
+	}
+
+	// The live arena is opt-in. It holds a long-lived connection to an
+	// exchange and calls an LLM every tick, so starting it by default would be
+	// a surprising thing for `go run` to do.
+	if cfg.AutoStartArena {
+		go startArena(ctx, cfg, st, hub, catalog, srv, log)
+	} else {
+		log.Info("live arena disabled (set ARENA_AUTOSTART=1 to enable)")
 	}
 
 	httpServer := &http.Server{
@@ -136,6 +151,68 @@ func run() error {
 	cancel()
 	queue.Stop()
 	return nil
+}
+
+// startArena assembles and runs the live session in the background.
+//
+// A failure here is logged and the process keeps serving: backtests, the API
+// and the frontend are all still useful without a live session, and exiting
+// over an exchange that is briefly unreachable would be disproportionate.
+func startArena(
+	ctx context.Context,
+	cfg config.Config,
+	st store.Store,
+	hub *ws.Hub,
+	catalog *marketdata.Catalog,
+	srv *api.Server,
+	log *slog.Logger,
+) {
+	crypto, equities := splitSymbols(cfg.ArenaSymbols, catalog)
+
+	live, err := arena.Build(ctx, arena.SetupConfig{
+		SessionID:      fmt.Sprintf("live-%d", time.Now().Unix()),
+		EnginePath:     cfg.EnginePath,
+		AgentURL:       cfg.AgentServiceURL,
+		AgentTimeout:   cfg.AgentTimeout,
+		TickInterval:   cfg.TickInterval,
+		StartingCash:   cfg.StartingCash,
+		LLMEveryNTicks: cfg.LLMEveryNTicks,
+		CryptoSymbols:  crypto,
+		EquitySymbols:  equities,
+		CoinbaseWS:     cfg.CoinbaseWSURL,
+		EquityBaseURL:  cfg.EquityQuoteBaseURL,
+		KalshiBaseURL:  cfg.KalshiBaseURL,
+		KalshiKeyID:    cfg.KalshiAPIKeyID,
+		KalshiKeyPath:  cfg.KalshiPrivateKey,
+		KalshiMarkets:  2,
+		Logger:         log,
+	}, st, hub, catalog, log)
+	if err != nil {
+		log.Error("the live arena could not start", "err", err)
+		return
+	}
+
+	srv.Arena = live
+	if err := live.Start(ctx); err != nil {
+		log.Error("the live arena stopped", "err", err)
+	}
+}
+
+// splitSymbols routes each configured symbol to the feed that can price it.
+func splitSymbols(symbols []string, catalog *marketdata.Catalog) (crypto, equities []string) {
+	for _, s := range symbols {
+		inst, ok := catalog.Get(s)
+		if !ok {
+			continue
+		}
+		switch inst.Class {
+		case model.ClassEquity:
+			equities = append(equities, s)
+		default:
+			crypto = append(crypto, s)
+		}
+	}
+	return crypto, equities
 }
 
 func levelFromEnv() slog.Level {

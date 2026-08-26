@@ -20,6 +20,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .base import (
     AgentState,
+    can_short,
     cap_exit_qty,
     consult_llm,
     decide_action,
@@ -132,7 +133,7 @@ def form_thesis(state: AgentState) -> AgentState:
         }
 
     down_agrees = trend is None or trend < 0
-    if momentum < -ENTRY_MOMENTUM and down_agrees and position >= 0 and state["request"].risk_limits.allow_short:
+    if momentum < -ENTRY_MOMENTUM and down_agrees and position >= 0 and can_short(state["request"], symbol):
         oversold = 0.5 if (rsi is not None and rsi < 25) else 1.0
         return {
             **state,
