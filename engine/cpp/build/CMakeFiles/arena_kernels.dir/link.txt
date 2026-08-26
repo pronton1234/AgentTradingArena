@@ -1,0 +1,2 @@
+/usr/bin/ar qc libarena_kernels.a CMakeFiles/arena_kernels.dir/src/fills.cpp.o CMakeFiles/arena_kernels.dir/src/metrics.cpp.o
+/usr/bin/ranlib libarena_kernels.a

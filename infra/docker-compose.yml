@@ -1,0 +1,51 @@
+# Runs the whole arena locally with one command.
+#
+# Not how the project is developed — `make dev` is faster because it rebuilds
+# incrementally — but it is the honest test that the images actually work, and
+# it is one command for someone who just wants to see the thing run.
+services:
+  agents:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.agents
+    environment:
+      # Optional. Without it the agents run their deterministic core, which is
+      # the whole point of that design: no key, still works.
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+    ports:
+      - "8100:8100"
+
+  platform:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.platform
+    depends_on:
+      agents:
+        condition: service_healthy
+    environment:
+      ARENA_AGENT_URL: http://agents:8100
+      ARENA_AUTOSTART: "1"
+      ARENA_TICK_INTERVAL: 30s
+      ARENA_SYMBOLS: BTC-USD,ETH-USD,AAPL
+      ARENA_CORS_ORIGINS: http://localhost:8080
+      KALSHI_API_KEY_ID: "${KALSHI_API_KEY_ID:-}"
+      KALSHI_PRIVATE_KEY_PATH: /secrets/kalshi_key.pem
+    volumes:
+      - arena-data:/data
+      # Read-only, and from outside the repository: a private key inside a git
+      # working tree is one `git add -A` away from being published.
+      - ${HOME}/.config/agent-trading-arena:/secrets:ro
+    ports:
+      - "8081:8080"
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.frontend
+    depends_on:
+      - platform
+    ports:
+      - "8080:8080"
+
+volumes:
+  arena-data:

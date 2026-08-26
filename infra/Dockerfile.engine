@@ -1,0 +1,42 @@
+# The Rust engine, with its C++ kernels compiled in.
+#
+# Multi-stage: the build stage carries a Rust toolchain and a C++ compiler, the
+# runtime stage carries neither. The final image is a distroless base with one
+# static-ish binary, which is both smaller and a much smaller attack surface
+# than shipping a compiler into production.
+FROM rust:1-bookworm AS build
+
+# clang and cmake are for the C++ kernels in engine/cpp.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends clang cmake \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+
+# Copy manifests first so a change to source does not invalidate the dependency
+# layer — the difference between a 30-second rebuild and a five-minute one.
+COPY engine/Cargo.toml engine/Cargo.lock* ./engine/
+COPY engine/crates/arena-core/Cargo.toml ./engine/crates/arena-core/
+COPY engine/crates/arena-kernels/Cargo.toml ./engine/crates/arena-kernels/
+COPY engine/crates/arena-sim/Cargo.toml ./engine/crates/arena-sim/
+COPY engine/crates/arena-engine/Cargo.toml ./engine/crates/arena-engine/
+RUN mkdir -p engine/crates/arena-core/src engine/crates/arena-kernels/src \
+             engine/crates/arena-sim/src engine/crates/arena-engine/src \
+ && echo "fn main(){}" > engine/crates/arena-engine/src/main.rs \
+ && touch engine/crates/arena-core/src/lib.rs \
+          engine/crates/arena-kernels/src/lib.rs \
+          engine/crates/arena-sim/src/lib.rs
+
+COPY engine/cpp ./engine/cpp
+# The kernels crate's build script compiles the C++, so it needs the real
+# sources even for the dependency-warming pass.
+RUN cd engine && cargo build --release 2>/dev/null || true
+
+COPY engine ./engine
+RUN cd engine && touch crates/*/src/lib.rs crates/arena-engine/src/main.rs \
+ && cargo build --release --bin arena-engine
+
+FROM gcr.io/distroless/cc-debian12
+COPY --from=build /src/engine/target/release/arena-engine /usr/local/bin/arena-engine
+ENTRYPOINT ["/usr/local/bin/arena-engine"]
+CMD ["demo"]

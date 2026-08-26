@@ -1,0 +1,37 @@
+# The Go platform, with the Rust engine binary alongside it.
+#
+# They ship in one image because the platform runs the engine as a subprocess —
+# splitting them would mean a network hop on every backtest and a second
+# deployment to keep in step, for no isolation benefit that matters here.
+FROM golang:1-bookworm AS gobuild
+WORKDIR /src/platform
+COPY platform/go.mod platform/go.sum ./
+RUN go mod download
+COPY platform ./
+# CGO off: modernc.org/sqlite is pure Go, so the binary needs no libc beyond
+# what distroless provides.
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/arena-platform ./cmd/server
+
+FROM rust:1-bookworm AS rustbuild
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends clang cmake \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY engine ./engine
+RUN cd engine && cargo build --release --bin arena-engine
+
+FROM gcr.io/distroless/cc-debian12
+COPY --from=gobuild /out/arena-platform /usr/local/bin/arena-platform
+COPY --from=rustbuild /src/engine/target/release/arena-engine /usr/local/bin/arena-engine
+COPY schemas /app/schemas
+
+ENV ARENA_ENGINE_PATH=/usr/local/bin/arena-engine \
+    ARENA_DATA_DIR=/data \
+    ARENA_DATABASE_URL=sqlite:///data/arena.db \
+    ARENA_ADDR=:8080
+
+# Cloud Run provides the port; the config reads ARENA_ADDR, so the deploy script
+# sets it from $PORT.
+EXPOSE 8080
+VOLUME ["/data"]
+ENTRYPOINT ["/usr/local/bin/arena-platform"]
