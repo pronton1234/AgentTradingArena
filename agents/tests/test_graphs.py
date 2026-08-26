@@ -321,3 +321,13 @@ def test_exits_are_chunked_to_respect_the_per_order_cap(strategy):
     )
     for o in orders(r):
         assert o.qty * 100.0 <= 10_000.0 * 1.01, f"{strategy} tried to exit $%.0f at once" % (o.qty * 100)
+
+
+def test_momentum_says_it_is_riding_a_trend_rather_than_seeing_none():
+    # A hold because the agent is already positioned is a different state from
+    # a hold because there is no signal, and the reasoning feed should say so.
+    r = decide(
+        request("momentum", technicals={"momentum": 0.26, "trend_strength": 0.05}, position_qty=5.0)
+    )
+    assert orders(r) == []
+    assert "riding" in r.reasoning.thesis, r.reasoning.thesis

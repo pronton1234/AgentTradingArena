@@ -149,6 +149,21 @@ def form_thesis(state: AgentState) -> AgentState:
             "confidence": 0.5 + min(0.3, abs(momentum) * 5),
         }
 
+    # Distinguish "nothing to do because there is no signal" from "nothing to do
+    # because I already acted on it". Both are holds, but they are different
+    # states, and a reasoning feed that conflates them is misleading.
+    if position != 0.0 and abs(momentum) > ENTRY_MOMENTUM:
+        return {
+            **state,
+            "proposal": {"action": "hold", "qty": 0.0},
+            "thesis": f"riding {symbol} at {momentum:+.2%}",
+            "explanation": (
+                "Already positioned in the direction of the trend; adding here "
+                "would only raise the average entry."
+            ),
+            "confidence": 0.45,
+        }
+
     return {
         **state,
         "proposal": {"action": "hold", "qty": 0.0},

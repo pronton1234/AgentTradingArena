@@ -1,0 +1,349 @@
+// Package jobs runs queued backtests.
+//
+// A small worker pool polls the store for queued sessions, claims one
+// atomically, shells out to the Rust engine, and writes the result back. The
+// queue lives in the database rather than in memory so a restart does not lose
+// submitted work, and so more than one server process could share it later
+// without changing anything here.
+package jobs
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/pronton1234/agent-trading-arena/platform/internal/engineproc"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/model"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/store"
+)
+
+// SymbolSpec points the engine at one instrument's data file.
+type SymbolSpec struct {
+	Symbol string `json:"symbol"`
+	Path   string `json:"path"`
+	Class  string `json:"class"`
+}
+
+// AgentSpec is one competitor in a backtest.
+type AgentSpec struct {
+	AgentID  uint32          `json:"agent_id"`
+	Name     string          `json:"name"`
+	Strategy string          `json:"strategy"`
+	Config   json.RawMessage `json:"config,omitempty"`
+	// nil means "use the platform default, scaled to starting capital".
+	RiskLimits json.RawMessage `json:"risk_limits,omitempty"`
+}
+
+// EngineJob is the JSON the Rust engine consumes. Field names match
+// arena_sim::backtest::BacktestConfig exactly; schemas/fixtures/backtest_job.json
+// is the reference copy.
+type EngineJob struct {
+	SessionID     string          `json:"session_id"`
+	Symbols       []SymbolSpec    `json:"symbols"`
+	Interval      string          `json:"interval"`
+	From          *string         `json:"from,omitempty"`
+	To            *string         `json:"to,omitempty"`
+	StartingCash  float64         `json:"starting_cash"`
+	FillModel     json.RawMessage `json:"fill_model,omitempty"`
+	Agents        []AgentSpec     `json:"agents"`
+	WarmupBars    int             `json:"warmup_bars"`
+	LLMEveryN     uint64          `json:"llm_every_n"`
+	HistoryWindow int             `json:"history_window"`
+	AgentURL      string          `json:"agent_url"`
+	AgentTimeout  uint64          `json:"agent_timeout_ms"`
+}
+
+// Request is what the API accepts. It is deliberately smaller than EngineJob:
+// callers name symbols, not file paths, and the queue resolves them.
+type Request struct {
+	Symbols      []string        `json:"symbols"`
+	Interval     string          `json:"interval"`
+	From         string          `json:"from,omitempty"`
+	To           string          `json:"to,omitempty"`
+	StartingCash float64         `json:"starting_cash"`
+	Agents       []RequestAgent  `json:"agents"`
+	WarmupBars   int             `json:"warmup_bars,omitempty"`
+	LLMEveryN    uint64          `json:"llm_every_n,omitempty"`
+	FillModel    json.RawMessage `json:"fill_model,omitempty"`
+}
+
+type RequestAgent struct {
+	Name     string          `json:"name"`
+	Strategy string          `json:"strategy"`
+	Config   json.RawMessage `json:"config,omitempty"`
+}
+
+// Resolver turns a symbol into a local data file, downloading it if needed.
+type Resolver interface {
+	// ResolveHistory returns the CSV path and the instrument's asset class.
+	ResolveHistory(ctx context.Context, symbol, interval string) (path string, class string, err error)
+}
+
+type Queue struct {
+	store    store.Store
+	runner   *engineproc.Runner
+	resolver Resolver
+	log      *slog.Logger
+
+	agentURL     string
+	agentTimeout time.Duration
+	workers      int
+
+	wg   sync.WaitGroup
+	stop chan struct{}
+	once sync.Once
+}
+
+type Options struct {
+	Workers      int
+	AgentURL     string
+	AgentTimeout time.Duration
+	Logger       *slog.Logger
+}
+
+func NewQueue(st store.Store, runner *engineproc.Runner, resolver Resolver, opts Options) *Queue {
+	if opts.Workers < 1 {
+		opts.Workers = 1
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	return &Queue{
+		store:        st,
+		runner:       runner,
+		resolver:     resolver,
+		log:          opts.Logger,
+		agentURL:     opts.AgentURL,
+		agentTimeout: opts.AgentTimeout,
+		workers:      opts.Workers,
+		stop:         make(chan struct{}),
+	}
+}
+
+// Submit validates a request and queues it, returning the new session.
+func (q *Queue) Submit(ctx context.Context, req Request) (*model.Session, error) {
+	if len(req.Symbols) == 0 {
+		return nil, fmt.Errorf("at least one symbol is required")
+	}
+	if len(req.Agents) == 0 {
+		return nil, fmt.Errorf("at least one agent is required")
+	}
+	if len(req.Symbols) > 10 {
+		return nil, fmt.Errorf("at most 10 symbols per backtest, got %d", len(req.Symbols))
+	}
+	if len(req.Agents) > 12 {
+		return nil, fmt.Errorf("at most 12 agents per backtest, got %d", len(req.Agents))
+	}
+	if req.StartingCash <= 0 {
+		req.StartingCash = 100_000
+	}
+	if req.Interval == "" {
+		req.Interval = "1d"
+	}
+	switch req.Interval {
+	case "1m", "1h", "1d":
+	default:
+		return nil, fmt.Errorf("interval must be 1m, 1h or 1d; got %q", req.Interval)
+	}
+	seen := map[string]bool{}
+	for _, a := range req.Agents {
+		if a.Name == "" || a.Strategy == "" {
+			return nil, fmt.Errorf("each agent needs a name and a strategy")
+		}
+		if seen[a.Name] {
+			return nil, fmt.Errorf("duplicate agent name %q", a.Name)
+		}
+		seen[a.Name] = true
+	}
+
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+
+	sess := &model.Session{
+		ID:           newSessionID(),
+		Kind:         model.SessionBacktest,
+		Status:       model.SessionQueued,
+		Symbols:      req.Symbols,
+		StartingCash: req.StartingCash,
+		Config:       payload,
+	}
+	if err := q.store.CreateSession(ctx, sess); err != nil {
+		return nil, err
+	}
+	q.log.Info("backtest queued", "session", sess.ID, "symbols", req.Symbols, "agents", len(req.Agents))
+	return sess, nil
+}
+
+// Start launches the worker pool.
+func (q *Queue) Start(ctx context.Context) {
+	for i := 0; i < q.workers; i++ {
+		q.wg.Add(1)
+		go q.worker(ctx, i)
+	}
+}
+
+// Stop signals the workers and waits for in-flight jobs to finish.
+func (q *Queue) Stop() {
+	q.once.Do(func() { close(q.stop) })
+	q.wg.Wait()
+}
+
+func (q *Queue) worker(ctx context.Context, id int) {
+	defer q.wg.Done()
+	// Polling rather than a notification channel: the queue lives in the
+	// database so that it survives a restart, and at this scale a half-second
+	// poll costs nothing measurable.
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-q.stop:
+			return
+		case <-ticker.C:
+			sess, err := q.store.ClaimQueuedSession(ctx, model.SessionBacktest)
+			if err == store.ErrNotFound {
+				continue
+			}
+			if err != nil {
+				q.log.Error("claiming a job failed", "worker", id, "err", err)
+				continue
+			}
+			q.run(ctx, sess)
+		}
+	}
+}
+
+func (q *Queue) run(ctx context.Context, sess *model.Session) {
+	log := q.log.With("session", sess.ID)
+	log.Info("backtest starting")
+	started := time.Now()
+
+	fail := func(err error) {
+		log.Error("backtest failed", "err", err)
+		sess.Status = model.SessionFailed
+		sess.Error = err.Error()
+		now := time.Now()
+		sess.EndedAt = &now
+		if err := q.store.UpdateSession(context.WithoutCancel(ctx), sess); err != nil {
+			log.Error("recording the failure also failed", "err", err)
+		}
+	}
+
+	var req Request
+	if err := json.Unmarshal(sess.Config, &req); err != nil {
+		fail(fmt.Errorf("job config is unreadable: %w", err))
+		return
+	}
+
+	job, err := q.buildJob(ctx, sess, req)
+	if err != nil {
+		fail(err)
+		return
+	}
+
+	// Progress is written back at most a few times a second: the UI polls, and
+	// a database write per bar would dominate the run time.
+	var lastWrite time.Time
+	result, err := q.runner.RunBacktest(ctx, job, func(p engineproc.Progress) {
+		switch p.Event {
+		case "tick":
+			if time.Since(lastWrite) < 400*time.Millisecond {
+				return
+			}
+			lastWrite = time.Now()
+			sess.Progress = p.Fraction
+			_ = q.store.UpdateSession(ctx, sess)
+		case "agent_halted":
+			log.Warn("agent halted mid-backtest", "agent", p.AgentName, "reason", p.Reason)
+			_ = q.store.AppendEvent(ctx, sess.ID, time.Now().UnixNano(), "agent_halted",
+				mustJSON(map[string]any{"agent": p.AgentName, "reason": p.Reason}))
+		}
+	})
+	if err != nil {
+		fail(err)
+		return
+	}
+
+	now := time.Now()
+	sess.Status = model.SessionDone
+	sess.Progress = 1
+	sess.EndedAt = &now
+	sess.Result = result
+	if err := q.store.UpdateSession(context.WithoutCancel(ctx), sess); err != nil {
+		log.Error("saving the result failed", "err", err)
+		return
+	}
+	log.Info("backtest done", "elapsed", time.Since(started).Round(time.Millisecond))
+}
+
+func (q *Queue) buildJob(ctx context.Context, sess *model.Session, req Request) (EngineJob, error) {
+	job := EngineJob{
+		SessionID:     sess.ID,
+		Interval:      req.Interval,
+		StartingCash:  req.StartingCash,
+		WarmupBars:    req.WarmupBars,
+		LLMEveryN:     req.LLMEveryN,
+		HistoryWindow: 400,
+		AgentURL:      q.agentURL,
+		AgentTimeout:  uint64(q.agentTimeout / time.Millisecond),
+		FillModel:     req.FillModel,
+	}
+	if job.WarmupBars == 0 {
+		job.WarmupBars = 40
+	}
+	if req.From != "" {
+		from := req.From
+		job.From = &from
+	}
+	if req.To != "" {
+		to := req.To
+		job.To = &to
+	}
+
+	for _, symbol := range req.Symbols {
+		path, class, err := q.resolver.ResolveHistory(ctx, symbol, req.Interval)
+		if err != nil {
+			return job, fmt.Errorf("resolving data for %s: %w", symbol, err)
+		}
+		job.Symbols = append(job.Symbols, SymbolSpec{Symbol: symbol, Path: path, Class: class})
+	}
+
+	for i, a := range req.Agents {
+		job.Agents = append(job.Agents, AgentSpec{
+			AgentID:  uint32(i + 1),
+			Name:     a.Name,
+			Strategy: a.Strategy,
+			Config:   a.Config,
+		})
+	}
+	return job, nil
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return b
+}
+
+// newSessionID produces a short, sortable, collision-resistant identifier.
+// Time-prefixed so the natural sort order is chronological, which makes the
+// session list readable without a join.
+func newSessionID() string {
+	return fmt.Sprintf("bt-%d-%s", time.Now().Unix(), randomSuffix(6))
+}
+
+// DataPath is the conventional cache location for one symbol's bars.
+func DataPath(dataDir, symbol, interval string) string {
+	return filepath.Join(dataDir, fmt.Sprintf("%s-%s.csv", symbol, interval))
+}

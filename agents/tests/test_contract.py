@@ -148,3 +148,33 @@ def test_the_calendar_tool_distinguishes_continuous_from_session_markets():
     aapl = json.loads(tools["get_market_calendar"].invoke({"symbol": "AAPL"}))
     assert btc["trades_continuously"] is True and btc["is_open"] is True
     assert aapl["trades_continuously"] is False and aapl["is_open"] is False
+
+
+def test_a_null_config_from_the_engine_does_not_break_the_request():
+    # This shipped broken once: Rust serialized an absent config as JSON null,
+    # Pydantic required a dict, and every single decision came back 422 while
+    # the backtest reported a perfectly healthy zero trades.
+    raw = load("decision_request")
+    raw["config"] = None
+    req = DecisionRequest.model_validate(raw)
+    assert req.config == {}
+
+
+@pytest.mark.parametrize(
+    "field", ["instruments", "quotes", "history", "technicals", "books",
+              "open_orders", "recent_trades", "public_trades", "leaderboard",
+              "strategy_notes", "config"]
+)
+def test_any_null_container_is_coerced_to_its_default(field):
+    raw = load("decision_request")
+    raw[field] = None
+    req = DecisionRequest.model_validate(raw)
+    assert getattr(req, field) in ([], {}), f"{field} did not fall back to a default"
+
+
+def test_a_decision_still_runs_with_every_container_nulled():
+    raw = load("decision_request")
+    for f in ("instruments", "quotes", "history", "technicals", "books", "config"):
+        raw[f] = None
+    resp = decide(DecisionRequest.model_validate(raw))
+    assert resp.error is None

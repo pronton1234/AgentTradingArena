@@ -1,0 +1,241 @@
+// Package model holds the platform's domain types.
+//
+// These mirror the wire types the Rust engine and the Python agents use. They
+// are hand-written on all three sides and validated against the shared fixtures
+// in schemas/fixtures/ — see internal/risk for the same pattern applied to the
+// risk rules.
+package model
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// AssetClass and Settlement are the two properties that let one code path serve
+// crypto, equities and event contracts. Nothing downstream branches on the
+// asset class by name; it branches on whether the thing settles continuously or
+// to a binary outcome, and on whether it has a trading calendar.
+type AssetClass string
+
+const (
+	ClassCrypto AssetClass = "crypto"
+	ClassEquity AssetClass = "equity"
+	ClassEvent  AssetClass = "event"
+	ClassFuture AssetClass = "future"
+)
+
+type Settlement string
+
+const (
+	SettlementContinuous Settlement = "continuous"
+	SettlementBinary     Settlement = "binary"
+)
+
+type Instrument struct {
+	Symbol     string     `json:"symbol"`
+	Class      AssetClass `json:"class"`
+	Settlement Settlement `json:"settlement"`
+	Venue      string     `json:"venue"`
+	TickSize   float64    `json:"tick_size"`
+	LotSize    float64    `json:"lot_size"`
+	QuoteCcy   string     `json:"quote_currency"`
+	// Calendar key; empty means the instrument trades continuously.
+	CalendarID string `json:"calendar_id,omitempty"`
+	// Nanoseconds since epoch, for event contracts and futures.
+	Expiry     int64  `json:"expiry,omitempty"`
+	EventTitle string `json:"event_title,omitempty"`
+	Shortable  bool   `json:"shortable"`
+	// Where this instrument's prices come from, e.g. "coinbase", "kalshi".
+	Source string `json:"source,omitempty"`
+}
+
+func (i Instrument) IsBinary() bool { return i.Settlement == SettlementBinary }
+
+// Tick is the normalized market update. Every data adapter — Coinbase, Yahoo,
+// Stooq, Kalshi — produces this and nothing else, which is what stops
+// asset-specific handling leaking into the arena.
+type Tick struct {
+	Symbol string  `json:"symbol"`
+	TsNano int64   `json:"ts"`
+	Bid    float64 `json:"bid"`
+	Ask    float64 `json:"ask"`
+	Last   float64 `json:"last"`
+	// Volume over the interval this tick represents.
+	Volume float64 `json:"volume"`
+	Open   bool    `json:"is_open"`
+}
+
+func (t Tick) Mid() float64 {
+	if t.Bid > 0 && t.Ask > 0 {
+		return (t.Bid + t.Ask) / 2
+	}
+	return t.Last
+}
+
+func (t Tick) SpreadFrac() float64 {
+	mid := t.Mid()
+	if mid <= 0 || t.Bid <= 0 || t.Ask <= 0 {
+		return 0
+	}
+	return (t.Ask - t.Bid) / mid
+}
+
+// AgentKind distinguishes how an agent's decisions are produced.
+type AgentKind string
+
+const (
+	// Runs inside our own LangGraph harness. The reference agents and
+	// bring-your-own-prompt submissions are both this.
+	KindHosted AgentKind = "hosted"
+	// A URL we POST market state to and read a decision back from.
+	KindWebhook AgentKind = "webhook"
+)
+
+type AgentStatus string
+
+const (
+	StatusActive       AgentStatus = "active"
+	StatusHalted       AgentStatus = "halted"
+	StatusDisqualified AgentStatus = "disqualified"
+)
+
+type Agent struct {
+	ID       int64     `json:"id"`
+	Name     string    `json:"name"`
+	Kind     AgentKind `json:"kind"`
+	Strategy string    `json:"strategy"`
+	// Owner-supplied configuration: personality prompt, model, thresholds.
+	Config json.RawMessage `json:"config"`
+	// For webhook agents.
+	WebhookURL string `json:"webhook_url,omitempty"`
+	// Hash of the owner's API key. The key itself is shown once at creation and
+	// never stored.
+	OwnerKeyHash string      `json:"-"`
+	OwnerLabel   string      `json:"owner_label,omitempty"`
+	Status       AgentStatus `json:"status"`
+	CreatedAt    time.Time   `json:"created_at"`
+}
+
+type SessionKind string
+
+const (
+	SessionBacktest SessionKind = "backtest"
+	SessionLive     SessionKind = "live"
+)
+
+type SessionStatus string
+
+const (
+	SessionQueued  SessionStatus = "queued"
+	SessionRunning SessionStatus = "running"
+	SessionDone    SessionStatus = "done"
+	SessionFailed  SessionStatus = "failed"
+)
+
+type Session struct {
+	ID           string        `json:"id"`
+	Kind         SessionKind   `json:"kind"`
+	Status       SessionStatus `json:"status"`
+	Symbols      []string      `json:"symbols"`
+	StartingCash float64       `json:"starting_cash"`
+	CreatedAt    time.Time     `json:"created_at"`
+	StartedAt    *time.Time    `json:"started_at,omitempty"`
+	EndedAt      *time.Time    `json:"ended_at,omitempty"`
+	Error        string        `json:"error,omitempty"`
+	// Progress in [0,1] for a running backtest.
+	Progress float64 `json:"progress"`
+	// The job description for a backtest, or the arena config for a live session.
+	Config json.RawMessage `json:"config,omitempty"`
+	// The full BacktestResult, once complete.
+	Result json.RawMessage `json:"result,omitempty"`
+}
+
+// Fill is one execution, from one agent's point of view.
+type Fill struct {
+	ID          int64   `json:"id"`
+	SessionID   string  `json:"session_id"`
+	AgentID     int64   `json:"agent_id"`
+	TsNano      int64   `json:"ts"`
+	Symbol      string  `json:"symbol"`
+	Side        string  `json:"side"`
+	Qty         float64 `json:"qty"`
+	Price       float64 `json:"price"`
+	Fee         float64 `json:"fee"`
+	RealizedPnL float64 `json:"realized_pnl"`
+	// True when the counterparty was another competing agent.
+	VsAgent bool `json:"vs_agent"`
+}
+
+// EquityPoint samples an agent's account value.
+type EquityPoint struct {
+	SessionID     string  `json:"session_id"`
+	AgentID       int64   `json:"agent_id"`
+	TsNano        int64   `json:"ts"`
+	Equity        float64 `json:"equity"`
+	Cash          float64 `json:"cash"`
+	GrossExposure float64 `json:"gross_exposure"`
+	Drawdown      float64 `json:"drawdown"`
+}
+
+// ReasoningEvent is one entry in the live reasoning feed.
+type ReasoningEvent struct {
+	ID         int64           `json:"id"`
+	SessionID  string          `json:"session_id"`
+	AgentID    int64           `json:"agent_id"`
+	AgentName  string          `json:"agent_name"`
+	TsNano     int64           `json:"ts"`
+	Tick       uint64          `json:"tick"`
+	Thesis     string          `json:"thesis"`
+	Explanation string         `json:"explanation"`
+	Confidence float64         `json:"confidence"`
+	Signals    json.RawMessage `json:"signals,omitempty"`
+	DecidedBy  string          `json:"decided_by"`
+	UsedLLM    bool            `json:"used_llm"`
+	Model      string          `json:"model,omitempty"`
+	LatencyMs  float64         `json:"latency_ms"`
+	Actions    []string        `json:"actions"`
+	// What the risk gate refused, and why. Shown in the same feed as the
+	// reasoning so server-side enforcement is legible rather than invisible.
+	Rejections []string `json:"rejections"`
+}
+
+// Position as the API reports it.
+type Position struct {
+	Symbol        string  `json:"symbol"`
+	Qty           float64 `json:"qty"`
+	AvgPrice      float64 `json:"avg_price"`
+	Mark          float64 `json:"mark"`
+	UnrealizedPnL float64 `json:"unrealized_pnl"`
+	RealizedPnL   float64 `json:"realized_pnl"`
+	Notional      float64 `json:"notional"`
+}
+
+// LeaderboardRow is one agent's standing in a session.
+type LeaderboardRow struct {
+	AgentID     int64   `json:"agent_id"`
+	AgentName   string  `json:"agent_name"`
+	Strategy    string  `json:"strategy"`
+	Equity      float64 `json:"equity"`
+	ReturnFrac  float64 `json:"return_frac"`
+	RealizedPnL float64 `json:"realized_pnl"`
+	Sharpe      float64 `json:"sharpe"`
+	MaxDrawdown float64 `json:"max_drawdown"`
+	NumTrades   int64   `json:"num_trades"`
+	// Fills against another agent rather than seeded liquidity.
+	AgentVsAgent int64       `json:"agent_vs_agent"`
+	Status       AgentStatus `json:"status"`
+	Rank         int         `json:"rank"`
+}
+
+// StrategyNote is an agent's memory of an earlier trade.
+type StrategyNote struct {
+	SessionID string `json:"session_id"`
+	AgentID   int64  `json:"agent_id"`
+	TsNano    int64  `json:"ts"`
+	Note      string `json:"note"`
+	Tag       string `json:"tag"`
+}
+
+// NowNano is the platform's clock. Everything timestamps in nanoseconds since
+// epoch to match the engine, which has no other notion of time.
+func NowNano() int64 { return time.Now().UnixNano() }

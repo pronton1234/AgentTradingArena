@@ -1,0 +1,74 @@
+// Package store persists everything the platform needs to survive a restart.
+//
+// The Store interface is what the rest of the platform depends on; the SQLite
+// implementation is what runs locally. SQLite is a deliberate choice for this
+// stage: pure Go (no cgo), no daemon, no Docker, and it holds a session's worth
+// of ticks and fills without complaint. The interface exists so a Postgres
+// implementation can be selected by DSN scheme when this moves to Cloud SQL,
+// without the arena or the API knowing.
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/pronton1234/agent-trading-arena/platform/internal/model"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type Store interface {
+	// Agents
+	CreateAgent(ctx context.Context, a *model.Agent) error
+	GetAgent(ctx context.Context, id int64) (*model.Agent, error)
+	GetAgentByName(ctx context.Context, name string) (*model.Agent, error)
+	ListAgents(ctx context.Context) ([]model.Agent, error)
+	UpdateAgentStatus(ctx context.Context, id int64, status model.AgentStatus) error
+	// AgentByKeyHash resolves an API key to its owner's agent, for authenticated
+	// routes. Returns ErrNotFound rather than a nil agent so a caller cannot
+	// forget to check.
+	AgentByKeyHash(ctx context.Context, hash string) (*model.Agent, error)
+
+	// Sessions
+	CreateSession(ctx context.Context, s *model.Session) error
+	GetSession(ctx context.Context, id string) (*model.Session, error)
+	ListSessions(ctx context.Context, kind model.SessionKind, limit int) ([]model.Session, error)
+	UpdateSession(ctx context.Context, s *model.Session) error
+	// ClaimQueuedSession atomically moves one queued session to running and
+	// returns it. Returns ErrNotFound when the queue is empty. Atomicity is what
+	// lets several workers share one queue without a lock in the caller.
+	ClaimQueuedSession(ctx context.Context, kind model.SessionKind) (*model.Session, error)
+
+	// Session data
+	AppendFills(ctx context.Context, fills []model.Fill) error
+	ListFills(ctx context.Context, sessionID string, agentID int64, limit int) ([]model.Fill, error)
+	AppendEquity(ctx context.Context, points []model.EquityPoint) error
+	ListEquity(ctx context.Context, sessionID string, agentID int64) ([]model.EquityPoint, error)
+	AppendReasoning(ctx context.Context, events []model.ReasoningEvent) error
+	ListReasoning(ctx context.Context, sessionID string, limit int) ([]model.ReasoningEvent, error)
+
+	// Agent memory, which is what makes agents adapt across a session.
+	AppendNote(ctx context.Context, n model.StrategyNote) error
+	ListNotes(ctx context.Context, sessionID string, agentID int64, limit int) ([]model.StrategyNote, error)
+
+	// Instruments
+	UpsertInstrument(ctx context.Context, i model.Instrument) error
+	ListInstruments(ctx context.Context) ([]model.Instrument, error)
+
+	// Event log — every inbound event in a live session, append-only. Arena
+	// state is rebuildable by replaying it, which gives crash recovery and a
+	// "replay this session" view for free.
+	AppendEvent(ctx context.Context, sessionID string, tsNano int64, kind string, payload json.RawMessage) error
+	ListEvents(ctx context.Context, sessionID string, afterID int64, limit int) ([]Event, error)
+
+	Close() error
+}
+
+type Event struct {
+	ID        int64           `json:"id"`
+	SessionID string          `json:"session_id"`
+	TsNano    int64           `json:"ts"`
+	Kind      string          `json:"kind"`
+	Payload   json.RawMessage `json:"payload"`
+}

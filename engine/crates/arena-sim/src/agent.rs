@@ -51,11 +51,24 @@ impl AgentClient for HttpAgent {
     fn decide(&self, req: &DecisionRequest) -> DecisionResponse {
         let started = Instant::now();
         let result = (|| -> Result<DecisionResponse> {
-            let mut resp = self
-                .agent
-                .post(&self.endpoint)
-                .send_json(req)
-                .context("posting decision request")?;
+            let mut resp = match self.agent.post(&self.endpoint).send_json(req) {
+                Ok(r) => r,
+                // A bare status code is nearly useless when debugging a schema
+                // mismatch across a language boundary; the body says which
+                // field was wrong.
+                Err(ureq::Error::StatusCode(code)) => {
+                    anyhow::bail!("agent service returned HTTP {code}")
+                }
+                Err(e) => return Err(anyhow::Error::new(e).context("posting decision request")),
+            };
+            let status = resp.status();
+            if !status.is_success() {
+                let body = resp
+                    .body_mut()
+                    .read_to_string()
+                    .unwrap_or_else(|_| "<unreadable body>".into());
+                anyhow::bail!("agent service returned HTTP {status}: {}", truncate(&body, 400));
+            }
             let body: DecisionResponse = resp
                 .body_mut()
                 .read_json()
@@ -88,6 +101,14 @@ impl HttpAgent {
     pub fn timeout(&self) -> Duration {
         self.timeout
     }
+}
+
+/// Trim a long error body to something a log line can hold.
+fn truncate(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    format!("{}… ({} bytes total)", &s[..max], s.len())
 }
 
 /// An agent that never trades. Used to measure the cost of the harness itself

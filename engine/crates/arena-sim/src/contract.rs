@@ -199,7 +199,11 @@ pub struct DecisionRequest {
     pub allow_llm: bool,
     /// Free-form per-agent configuration: personality prompt, model choice,
     /// thresholds. Opaque to the engine.
-    #[serde(default)]
+    ///
+    /// Defaults to an empty object rather than `null`: a JSON null here is a
+    /// type error for any consumer that declared this a map, and the failure
+    /// surfaces as a 422 on every single decision.
+    #[serde(default = "empty_object")]
     pub config: serde_json::Value,
 }
 
@@ -253,6 +257,10 @@ pub enum Action {
         #[serde(default)]
         tag: String,
     },
+}
+
+fn empty_object() -> serde_json::Value {
+    serde_json::Value::Object(Default::default())
 }
 
 fn default_order_type() -> String {

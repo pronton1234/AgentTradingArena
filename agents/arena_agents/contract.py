@@ -14,15 +14,31 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Side = Literal["buy", "sell"]
 
 
 class _Lenient(BaseModel):
-    """Ignore fields we do not know about rather than rejecting the request."""
+    """Ignore fields we do not know about rather than rejecting the request.
+
+    Also coerces a JSON `null` into the field's default for containers. A
+    serializer on the other side of the boundary that emits `null` for an absent
+    map is not doing anything unreasonable, and rejecting it turns a cosmetic
+    difference into a 422 on every decision the agent is asked to make.
+    """
 
     model_config = ConfigDict(extra="ignore")
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _null_becomes_default(cls, v, info):
+        if v is not None:
+            return v
+        field = cls.model_fields.get(info.field_name)
+        if field is not None and field.default_factory is not None:
+            return field.default_factory()
+        return v
 
 
 class Quote(_Lenient):
