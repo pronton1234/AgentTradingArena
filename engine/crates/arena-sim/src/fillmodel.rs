@@ -26,6 +26,12 @@ pub struct FillModel {
     pub latency_ms: f64,
     /// Largest fraction of an interval's volume one order may consume.
     pub participation_cap: f64,
+    /// How many bars make a year: 365 for daily crypto, 252 for daily equities,
+    /// 1,051,200 for 30-second live ticks.
+    ///
+    /// The impact model needs this to put `volatility` (annualised) and the
+    /// interval's volume in the same units.
+    pub periods_per_year: f64,
 }
 
 impl Default for FillModel {
@@ -39,6 +45,7 @@ impl Default for FillModel {
             maker_fee_bps: 2.0,
             latency_ms: 50.0,
             participation_cap: 0.05,
+            periods_per_year: 365.0,
         }
     }
 }
@@ -56,6 +63,7 @@ impl FillModel {
             maker_fee_bps: 0.0,
             latency_ms: 0.0,
             participation_cap: 0.0,
+            periods_per_year: 365.0,
         }
     }
 
@@ -69,6 +77,7 @@ impl FillModel {
             maker_fee_bps: 0.0,
             latency_ms: 100.0,
             participation_cap: 0.02,
+            periods_per_year: 252.0,
         }
     }
 
@@ -82,6 +91,7 @@ impl FillModel {
             maker_fee_bps: 0.0,
             latency_ms: 200.0,
             participation_cap: 0.10,
+            periods_per_year: 365.0,
         }
     }
 
@@ -97,6 +107,7 @@ impl FillModel {
             latency_ms: self.latency_ms,
             participation_cap: self.participation_cap,
             reference_volume,
+            periods_per_year: self.periods_per_year,
         }
     }
 }

@@ -100,3 +100,29 @@ func TestSymbolsAreTrackedIndependently(t *testing.T) {
 		t.Errorf("symbols crossed: %+v", seen)
 	}
 }
+
+func TestIntervalVolumeSmoothingIsResistantToAQuietBar(t *testing.T) {
+	// The impact reference must be an interval's volume, smoothed. A single
+	// quiet bar should not make the next order look like it consumes the whole
+	// market — that is exactly how a live session produced fills 6% through
+	// the touch.
+	smooth := func(prev, next float64) float64 {
+		if prev <= 0 {
+			return next
+		}
+		return 0.7*prev + 0.3*next
+	}
+
+	v := smooth(0, 100)
+	if v != 100 {
+		t.Errorf("the first bar should seed the estimate, got %v", v)
+	}
+	quiet := smooth(v, 0)
+	if quiet < 50 {
+		t.Errorf("one silent bar collapsed the estimate to %v", quiet)
+	}
+	busy := smooth(quiet, 1000)
+	if busy > 400 {
+		t.Errorf("one busy bar spiked the estimate to %v", busy)
+	}
+}

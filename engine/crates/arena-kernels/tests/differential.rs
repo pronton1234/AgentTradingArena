@@ -42,9 +42,19 @@ fn fill_params_strategy() -> impl Strategy<Value = FfiFillParams> {
         0.0..1000.0f64,    // latency_ms
         prop_oneof![Just(0.0), 0.001..1.0f64], // participation_cap
         prop_oneof![Just(0.0), 1.0..1e6f64],   // reference_volume
+        // Every interval the platform actually uses, plus the degenerate
+        // values, so the de-annualisation branch is exercised on both sides.
+        prop_oneof![
+            Just(0.0),
+            Just(1.0),
+            Just(252.0),
+            Just(365.0),
+            Just(8760.0),
+            Just(1_051_200.0)
+        ],
     )
         .prop_map(
-            |(hs, ic, vol, fee, lat, cap, rv)| FfiFillParams {
+            |(hs, ic, vol, fee, lat, cap, rv, ppy)| FfiFillParams {
                 half_spread_frac: hs,
                 impact_coef: ic,
                 volatility: vol,
@@ -53,6 +63,7 @@ fn fill_params_strategy() -> impl Strategy<Value = FfiFillParams> {
                 latency_ms: lat,
                 participation_cap: cap,
                 reference_volume: rv,
+                periods_per_year: ppy,
             },
         )
 }
@@ -234,6 +245,20 @@ proptest! {
         } else {
             prop_assert!(b.avg_price <= a.avg_price + 1e-9);
         }
+    }
+
+    /// Impact is bounded however absurd the inputs. An unbounded square-root
+    /// term on a near-empty interval produced fills several percent through the
+    /// touch in a real session.
+    #[test]
+    fn impact_is_always_bounded(
+        qty in 0.0..1e6f64,
+        params in fill_params_strategy(),
+    ) {
+        let cpp = Kernels::cpp().impact_frac(qty, &params);
+        let rust = Kernels::rust().impact_frac(qty, &params);
+        agree(cpp, rust, "impact_frac")?;
+        prop_assert!((0.0..=0.25 + 1e-12).contains(&cpp), "impact {cpp} out of range");
     }
 
     /// Metrics must never produce NaN, whatever the equity curve looks like. A

@@ -46,18 +46,18 @@ Design canvas (live arena + backtest results):
 
 ```
 $ make demo
-
   500 bars of 1d across BTC-USD, ETH-USD
   fill model: 5.0 bps half-spread, 6.0 bps taker fee, impact 0.50, 50 ms latency
 
   agent               return    max dd   sharpe    trades    win%  vs A2A
   ------------------------------------------------------------------------
-  buy-and-hold        47.72%     7.00%     3.41         2    100%       0
-  momentum            16.25%     3.57%     2.59         5     40%       0
-  contrarian         -10.83%    10.88%    -3.53         8      0%       0
+  buy-and-hold        47.05%     6.90%     3.41         2    100%       0
+  momentum            18.88%     3.55%     3.07         5     40%       0
+  contrarian          -6.05%     6.10%    -2.05         8      0%       0
   market_maker       -17.56%    17.56%   -12.31         1      0%       0
 
   no strategy beat buy-and-hold
+  completed in 20 ms
 ```
 
 That last line is the honest one, and it is why buy-and-hold runs on every chart
@@ -295,6 +295,14 @@ Worth listing, because they are the argument for the tests:
 - Kalshi's API moved from integer cents to dollar-denominated strings, so the
   first client parsed every quote as zero and reported "no suitable markets" while
   the exchange was returning thousands.
+- The market-impact term multiplied an *annualised* volatility by an *interval's*
+  participation — different units, overstating impact by the square root of the
+  periods per year: about 19x on daily bars and over a thousand on 30-second
+  ticks. A live session produced fills 6% through the touch. The kernel now
+  de-annualises onto the interval and clamps both participation and the
+  resulting cost, and the fix has the signature you would expect: high-turnover
+  strategies improved several points while a two-trade buy-and-hold barely
+  moved.
 
 ---
 

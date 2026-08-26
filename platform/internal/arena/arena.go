@@ -115,6 +115,12 @@ type Arena struct {
 	// Latest tick per symbol, used to keep the engine's quote current between
 	// bar boundaries.
 	quotes map[string]model.Tick
+	// Volume traded in the last closed interval, per symbol. This is the
+	// reference the fill model measures market impact against, and it has to be
+	// an *interval's* volume: a feed's running total makes early orders look
+	// like they consume the whole market, and the square-root law extrapolates
+	// that into fills several percent through the touch.
+	intervalVolume map[string]float64
 }
 
 func New(
@@ -143,8 +149,9 @@ func New(
 	return &Arena{
 		opts: opts, engine: engine, store: st, hub: hub,
 		calendar: cal, catalog: catalog, log: opts.Logger,
-		bars:   newBarBuilder(),
-		quotes: map[string]model.Tick{},
+		bars:           newBarBuilder(),
+		quotes:         map[string]model.Tick{},
+		intervalVolume: map[string]float64{},
 	}
 }
 
@@ -181,12 +188,23 @@ func (a *Arena) Start(ctx context.Context) error {
 			Expiry: i.Expiry, EventTitle: i.EventTitle,
 		})
 	}
+	// Tell the fill model how long an interval is. Volatility is annualised and
+	// the reference volume is one interval's; without this the two are in
+	// different units and impact is overstated by the square root of this
+	// number — a factor of a thousand on a 30-second tick.
+	periodsPerYear := (365 * 24 * time.Hour).Seconds() / a.opts.TickInterval.Seconds()
+	fillModel, err := json.Marshal(map[string]any{"periods_per_year": periodsPerYear})
+	if err != nil {
+		return fmt.Errorf("encoding the fill model: %w", err)
+	}
+
 	// Cash enforcement stays off in the engine: the Go risk layer owns that
 	// policy and can express it more precisely (exposure caps, per-instrument
 	// limits) than a simple cash check.
-	if err := a.engine.Init(specs, nil, false); err != nil {
+	if err := a.engine.Init(specs, fillModel, false); err != nil {
 		return fmt.Errorf("initialising the engine: %w", err)
 	}
+	a.log.Info("fill model configured", "periods_per_year", int64(periodsPerYear))
 
 	for _, c := range a.competitors {
 		if err := a.engine.RegisterAgent(c.EngineID, a.opts.StartingCash); err != nil {
@@ -319,10 +337,18 @@ func (a *Arena) pushQuotes(ctx context.Context) {
 	for _, t := range a.quotes {
 		quotes = append(quotes, t)
 	}
+	volumes := make(map[string]float64, len(a.intervalVolume))
+	for symbol, v := range a.intervalVolume {
+		volumes[symbol] = v
+	}
 	a.mu.RUnlock()
 
 	for _, t := range quotes {
-		if err := a.engine.UpdateMarket(t.Symbol, t.TsNano, t.Bid, t.Ask, t.Last, t.Volume, t.Open); err != nil {
+		// The last closed interval's volume, not the tick's running total.
+		// Zero is fine and meaningful: a market that traded nothing gets no
+		// impact term rather than an unbounded one.
+		volume := volumes[t.Symbol]
+		if err := a.engine.UpdateMarket(t.Symbol, t.TsNano, t.Bid, t.Ask, t.Last, volume, t.Open); err != nil {
 			a.log.Warn("engine rejected a quote", "symbol", t.Symbol, "err", err)
 		}
 	}
@@ -341,7 +367,19 @@ func (a *Arena) runRound(ctx context.Context) {
 		if err := a.engine.PushBar(bar.Symbol, bar.Ts, bar.Open, bar.High, bar.Low, bar.Close, bar.Volume); err != nil {
 			a.log.Debug("could not push a bar", "symbol", bar.Symbol, "err", err)
 		}
+		// Smooth the impact reference across intervals. A single quiet bar
+		// should not make the next order look enormous, and a single busy one
+		// should not make it free.
+		a.mu.Lock()
+		previous := a.intervalVolume[bar.Symbol]
+		if previous <= 0 {
+			a.intervalVolume[bar.Symbol] = bar.Volume
+		} else {
+			a.intervalVolume[bar.Symbol] = 0.7*previous + 0.3*bar.Volume
+		}
+		a.mu.Unlock()
 	}
+	a.pushQuotes(ctx)
 
 	a.mu.RLock()
 	seen := a.tapeSeen

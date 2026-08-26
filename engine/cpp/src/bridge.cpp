@@ -9,9 +9,9 @@ namespace arena_ffi {
 namespace {
 
 arena::FillParams to_native(const FfiFillParams& p) {
-  return arena::FillParams{p.half_spread_frac, p.impact_coef,      p.volatility,
-                           p.taker_fee_frac,   p.maker_fee_frac,   p.latency_ms,
-                           p.participation_cap, p.reference_volume};
+  return arena::FillParams{p.half_spread_frac,  p.impact_coef,     p.volatility,
+                           p.taker_fee_frac,    p.maker_fee_frac,  p.latency_ms,
+                           p.participation_cap, p.reference_volume, p.periods_per_year};
 }
 
 FfiFillOutcome from_native(const arena::FillOutcome& o) {

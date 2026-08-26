@@ -55,6 +55,14 @@ struct FillParams {
   // Reference volume for the interval (e.g. the bar's volume). Zero means the
   // participation cap and impact terms are skipped.
   double reference_volume;
+  // How many of these intervals make a year: 365 for daily crypto bars, 252 for
+  // daily equity bars, 1,051,200 for 30-second ticks.
+  //
+  // This exists so the impact term can compare like with like. `volatility` is
+  // annualised, `reference_volume` is one interval's, and multiplying them
+  // directly overstates impact by the square root of this number — about 19x on
+  // daily bars and over a thousand on 30-second ones.
+  double periods_per_year;
 };
 
 // Result of a simulated fill.

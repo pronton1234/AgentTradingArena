@@ -42,11 +42,28 @@ pub fn latency_drift_frac(p: &FfiFillParams) -> f64 {
     p.volatility * (p.latency_ms / MILLIS_PER_YEAR).sqrt()
 }
 
+/// The most a single fill may be moved by market impact, as a fraction of price.
+/// Mirrors `kMaxImpactFrac` in the C++ kernel; the differential test enforces
+/// that they agree.
+const MAX_IMPACT_FRAC: f64 = 0.25;
+
 pub fn impact_frac(qty: f64, p: &FfiFillParams) -> f64 {
     if p.reference_volume <= 0.0 || p.impact_coef <= 0.0 || p.volatility <= 0.0 || qty <= 0.0 {
         return 0.0;
     }
-    p.impact_coef * p.volatility * (qty / p.reference_volume).sqrt()
+    // See the C++ kernel for why both clamps exist: the square-root law is
+    // calibrated for participation well under 1, and a near-zero-volume
+    // interval otherwise produces an "impact" larger than the price.
+    let participation = (qty / p.reference_volume).min(1.0);
+    // De-annualise the volatility onto the interval the volume was measured
+    // over; see the C++ kernel for why.
+    let sigma = if p.periods_per_year > 1.0 {
+        p.volatility / p.periods_per_year.sqrt()
+    } else {
+        p.volatility
+    };
+    let cost = p.impact_coef * sigma * participation.sqrt();
+    cost.min(MAX_IMPACT_FRAC)
 }
 
 pub fn fill_against_ladder(

@@ -29,7 +29,9 @@ static int failures = 0;
   } while (0)
 
 static arena::FillParams plain_params() {
-  return arena::FillParams{0.0005, 0.0, 0.6, 0.0, 0.0, 0.0, 0.0, 0.0};
+  // half_spread, impact_coef, volatility, taker_fee, maker_fee, latency_ms,
+  // participation_cap, reference_volume, periods_per_year
+  return arena::FillParams{0.0005, 0.0, 0.6, 0.0, 0.0, 0.0, 0.0, 0.0, 365.0};
 }
 
 int main() {
@@ -64,10 +66,27 @@ int main() {
 
   // Square-root impact: 4x size costs 2x, not 4x.
   {
-    arena::FillParams p{0.0, 0.5, 0.6, 0.0, 0.0, 0.0, 0.0, 10000.0};
+    arena::FillParams p{0.0, 0.5, 0.6, 0.0, 0.0, 0.0, 0.0, 10000.0, 365.0};
     const double a = arena::impact_frac(100.0, p);
     const double b = arena::impact_frac(400.0, p);
     CHECK_NEAR(b / a, 2.0, 1e-12);
+  }
+
+  // A near-empty interval must not produce an absurd impact. This shipped
+  // broken: a live session's first fills came back 6% through the touch
+  // because the participation ratio blew past 100 on a quiet 8-second bar.
+  {
+    arena::FillParams p{0.0, 0.5, 0.6, 0.0, 0.0, 0.0, 0.0, 0.0001, 365.0};
+    const double f = arena::impact_frac(10.0, p);
+    CHECK(f <= 0.25 + 1e-12);
+    CHECK(f > 0.0);
+  }
+
+  // Participation is capped at 1, so trading 10x an interval's volume costs
+  // the same as trading all of it rather than sqrt(10) times as much.
+  {
+    arena::FillParams p{0.0, 0.5, 0.05, 0.0, 0.0, 0.0, 0.0, 100.0, 365.0};
+    CHECK_NEAR(arena::impact_frac(100.0, p), arena::impact_frac(1000.0, p), 1e-12);
   }
 
   // Drawdown measures from the running peak, not the start.

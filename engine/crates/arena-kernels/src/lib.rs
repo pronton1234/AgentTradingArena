@@ -35,6 +35,8 @@ impl Default for FfiFillParams {
             // No single order may take more than 5% of an interval's volume.
             participation_cap: 0.05,
             reference_volume: 0.0,
+            // Daily crypto bars unless the caller says otherwise.
+            periods_per_year: 365.0,
         }
     }
 }
@@ -241,6 +243,89 @@ mod tests {
         let b = k.fill_against_bar(true, 400.0, 0.0, 100.0, &p).avg_price - 100.0;
         // 4x the size is 2x the cost, not 4x.
         assert!((b / a - 2.0).abs() < 1e-9, "ratio was {}", b / a);
+    }
+
+    #[test]
+    fn impact_is_bounded_on_a_near_empty_interval() {
+        // This shipped broken. A live session's first fills came back 6%
+        // through the touch, because an 8-second bar with almost no volume
+        // made the participation ratio enormous and the square-root law
+        // extrapolated into nonsense.
+        let k = Kernels::cpp();
+        let p = FfiFillParams {
+            half_spread_frac: 0.0,
+            impact_coef: 0.5,
+            volatility: 0.6,
+            taker_fee_frac: 0.0,
+            latency_ms: 0.0,
+            participation_cap: 0.0,
+            reference_volume: 0.0001,
+            ..Default::default()
+        };
+        let out = k.fill_against_bar(true, 10.0, 0.0, 100.0, &p);
+        assert!(
+            out.avg_price <= 100.0 * 1.26,
+            "impact was unbounded: filled at {}",
+            out.avg_price
+        );
+    }
+
+    #[test]
+    fn participation_beyond_the_whole_interval_costs_no_more() {
+        let k = Kernels::cpp();
+        let p = FfiFillParams {
+            impact_coef: 0.5,
+            volatility: 0.05,
+            half_spread_frac: 0.0,
+            latency_ms: 0.0,
+            taker_fee_frac: 0.0,
+            participation_cap: 0.0,
+            reference_volume: 100.0,
+            ..Default::default()
+        };
+        let whole = k.fill_against_bar(true, 100.0, 0.0, 100.0, &p).avg_price;
+        let tenfold = k.fill_against_bar(true, 1000.0, 0.0, 100.0, &p).avg_price;
+        assert!((whole - tenfold).abs() < 1e-9, "{whole} vs {tenfold}");
+    }
+
+    #[test]
+    fn impact_is_measured_in_the_intervals_own_units() {
+        // The bug this guards: `volatility` is annualised and
+        // `reference_volume` is one interval's, so multiplying them directly
+        // overstates impact by sqrt(periods_per_year) — about 19x on daily bars
+        // and over a thousand on 30-second ticks. A live session reported ~2%
+        // slippage for consuming four-tenths of one percent of a day's volume.
+        let k = Kernels::cpp();
+        let base = FfiFillParams {
+            half_spread_frac: 0.0,
+            impact_coef: 0.5,
+            volatility: 0.6,
+            taker_fee_frac: 0.0,
+            latency_ms: 0.0,
+            participation_cap: 0.0,
+            reference_volume: 40.0,
+            periods_per_year: 365.0,
+            maker_fee_frac: 0.0002,
+        };
+        let daily = k.fill_against_bar(false, 0.17, 0.0, 100.0, &base).avg_price;
+        let daily_slip = (100.0 - daily) / 100.0;
+        assert!(
+            daily_slip < 0.005,
+            "a 0.4% participation should cost well under 50bp, got {:.3}%",
+            daily_slip * 100.0
+        );
+
+        // A 30-second interval has far less volatility than a day, so the same
+        // participation costs less.
+        let fast = FfiFillParams {
+            periods_per_year: 365.0 * 24.0 * 120.0,
+            ..base
+        };
+        let fast_price = k.fill_against_bar(false, 0.17, 0.0, 100.0, &fast).avg_price;
+        assert!(
+            fast_price > daily,
+            "a 30s interval should cost less than a daily one: {fast_price} vs {daily}"
+        );
     }
 
     #[test]

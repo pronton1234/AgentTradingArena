@@ -11,6 +11,11 @@ namespace {
 // enough for equities given that latency terms are a second-order effect.
 constexpr double kMillisPerYear = 365.0 * 24.0 * 60.0 * 60.0 * 1000.0;
 
+// The most a single fill may be moved by market impact, as a fraction of price.
+// Well above anything a sane order produces, and far below the runaway values
+// an unbounded square-root term generates on a near-zero volume interval.
+constexpr double kMaxImpactFrac = 0.25;
+
 inline double sign_for(bool is_buy) { return is_buy ? 1.0 : -1.0; }
 
 // A buy is willing to pay up to its limit; a sell is willing to receive down to
@@ -36,8 +41,26 @@ double impact_frac(double qty, const FillParams& params) {
       params.volatility <= 0.0 || qty <= 0.0) {
     return 0.0;
   }
-  const double participation = qty / params.reference_volume;
-  return params.impact_coef * params.volatility * std::sqrt(participation);
+  // The square-root law is calibrated for participation well under 1. Past
+  // that it is extrapolation, and the arithmetic stops meaning anything: a
+  // quiet interval with almost no volume makes the denominator tiny, the ratio
+  // enormous, and the "impact" larger than the price itself.
+  //
+  // Two clamps. Participation is capped at 1 — you cannot meaningfully trade
+  // more than an interval's entire volume, and the participation cap should
+  // have bound first anyway. And the resulting cost is capped outright,
+  // because no realistic single fill walks the market a quarter of the way
+  // down, and a model that says otherwise is reporting a bug as a price.
+  const double participation = std::min(1.0, qty / params.reference_volume);
+  // De-annualise the volatility onto the interval the volume was measured over.
+  // Without this the two inputs are in different units and the model reports a
+  // 2% cost for consuming four-tenths of one percent of a day's volume.
+  double sigma = params.volatility;
+  if (params.periods_per_year > 1.0) {
+    sigma /= std::sqrt(params.periods_per_year);
+  }
+  const double cost = params.impact_coef * sigma * std::sqrt(participation);
+  return std::min(cost, kMaxImpactFrac);
 }
 
 FillOutcome fill_against_ladder(const Level* levels, std::size_t n_levels,

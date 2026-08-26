@@ -21,6 +21,7 @@ pub mod ffi {
         latency_ms: f64,
         participation_cap: f64,
         reference_volume: f64,
+        periods_per_year: f64,
     }
 
     #[derive(Debug, Clone, Copy)]

@@ -225,9 +225,15 @@ pub fn run(
         .all(|s| matches!(s.asset_class(), AssetClass::Crypto));
     let periods_per_year = interval.periods_per_year(all_crypto);
 
+    // Tell the fill model what an interval is. Without this it measures an
+    // annualised volatility against one bar's volume and overstates impact by
+    // roughly the square root of this number.
+    let mut fill_model = cfg.fill_model;
+    fill_model.periods_per_year = periods_per_year;
+
     let engine_cfg = EngineConfig {
         mode: Mode::Backtest,
-        fill_params: cfg.fill_model,
+        fill_params: fill_model,
         enforce_cash: true,
         ..Default::default()
     };
@@ -443,7 +449,7 @@ pub fn run(
         starting_cash: cfg.starting_cash,
         agents,
         baseline,
-        fill_model: cfg.fill_model,
+        fill_model,
         elapsed_ms,
     })
 }
@@ -698,11 +704,15 @@ fn run_baseline(
     timeline: &[Ts],
     periods_per_year: f64,
 ) -> Result<AgentResult> {
+    // The baseline must face the identical model, including this.
+    let mut fill_model = cfg.fill_model;
+    fill_model.periods_per_year = periods_per_year;
+
     let mut engine = SimEngine::new(
         instruments.to_vec(),
         EngineConfig {
             mode: Mode::Backtest,
-            fill_params: cfg.fill_model,
+            fill_params: fill_model,
             enforce_cash: true,
             ..Default::default()
         },
