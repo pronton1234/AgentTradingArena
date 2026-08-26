@@ -1,0 +1,122 @@
+/* Design tokens.
+ *
+ * One place for every colour, size and rhythm the interface uses. Components
+ * reference these and never hard-code a hex value — which is what lets the
+ * whole surface be retuned from one file, and what stops the palette drifting
+ * as pages are added.
+ *
+ * The accents deliberately share chroma and lightness and vary only in hue, so
+ * no one of them shouts over the others: amber is the arena itself, green is
+ * long and gain, red is short and loss. Amber does double duty as "an agent is
+ * here" — book levels holding agent orders, and agent-versus-agent fills.
+ */
+:root {
+  --ground: #14120f;
+  --ground-raised: #191610;
+  --ground-inset: #1c1913;
+  --rule: #2a251d;
+  --rule-soft: #201c16;
+  --rule-faint: #241f19;
+
+  --ink: #ece7de;
+  --ink-muted: #b8b0a2;
+  --ink-dim: #8d8578;
+  --ink-faint: #6f6659;
+  --ink-label: #7d7669;
+
+  --amber: #d9a441;
+  --amber-bright: #f0bd5c;
+  --green: #56b98a;
+  --red: #cf6b47;
+  --blue: #6f9dd4;
+
+  --green-wash: #1e2a23;
+  --red-wash: #2a1a16;
+  --amber-wash: #2a2317;
+  --neutral-wash: #1f1c16;
+
+  --serif: "Instrument Serif", Georgia, serif;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Tabular figures everywhere a number can change: without them a price that
+ * ticks from 79,111 to 79,222 visibly reflows its own column. */
+.num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.serif {
+  font-family: var(--serif);
+  letter-spacing: -0.01em;
+}
+
+.label {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-label);
+  font-weight: 500;
+}
+
+a {
+  color: var(--amber);
+  text-decoration: none;
+}
+a:hover {
+  color: var(--amber-bright);
+}
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: var(--ground);
+}
+::-webkit-scrollbar-thumb {
+  background: #322c23;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #443c30;
+}
+
+/* Respect a viewer who has asked for less motion. The live feed animates new
+ * entries in, which is exactly the kind of thing that setting exists for. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

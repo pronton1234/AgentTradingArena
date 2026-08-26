@@ -1,0 +1,277 @@
+/**
+ * Wire types.
+ *
+ * Hand-written to mirror the Go platform's JSON, which in turn mirrors the Rust
+ * engine's. The shared fixtures under `schemas/fixtures/` are what keep the
+ * four hand-written type sets in step; `src/api/contract.test.ts` validates
+ * these against the same files the Rust and Python suites use.
+ */
+
+export type AssetClass = "crypto" | "equity" | "event" | "future";
+export type Settlement = "continuous" | "binary";
+export type AgentStatus = "active" | "halted" | "disqualified";
+
+export interface Instrument {
+  symbol: string;
+  class: AssetClass;
+  settlement: Settlement;
+  venue: string;
+  tick_size: number;
+  lot_size: number;
+  quote_currency: string;
+  calendar_id?: string;
+  expiry?: number;
+  event_title?: string;
+  shortable: boolean;
+  source?: string;
+}
+
+export interface Tick {
+  symbol: string;
+  ts: number;
+  bid: number;
+  ask: number;
+  last: number;
+  volume: number;
+  is_open: boolean;
+}
+
+export interface BookLevel {
+  0: number;
+  1: number;
+}
+
+export interface Book {
+  bids: [number, number][];
+  asks: [number, number][];
+}
+
+export interface InstrumentState {
+  symbol: string;
+  class: string;
+  settlement: string;
+  venue: string;
+  is_open: boolean;
+  shortable: boolean;
+  expiry: number | null;
+  bid: number;
+  ask: number;
+  last: number;
+  mid: number;
+  volume: number;
+  spread_frac: number;
+  book: Book | null;
+  technicals?: Technicals;
+  history?: HistoryBar[];
+}
+
+export interface Technicals {
+  last: number;
+  sma_fast: number | null;
+  sma_slow: number | null;
+  rsi: number | null;
+  atr: number | null;
+  zscore: number | null;
+  realized_vol: number | null;
+  momentum: number | null;
+  trend_strength: number | null;
+}
+
+export interface HistoryBar {
+  ts: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface Position {
+  symbol: string;
+  qty: number;
+  avg_price: number;
+  mark: number;
+  unrealized_pnl: number;
+  realized_pnl: number;
+  notional: number;
+}
+
+export interface Fill {
+  id?: number;
+  session_id?: string;
+  agent_id?: number;
+  ts: number;
+  symbol: string;
+  side: string;
+  qty: number;
+  price: number;
+  fee: number;
+  realized_pnl: number;
+  vs_agent: boolean;
+}
+
+export interface LeaderboardRow {
+  agent_id: number;
+  agent_name: string;
+  strategy: string;
+  equity: number;
+  return_frac: number;
+  realized_pnl: number;
+  sharpe: number;
+  max_drawdown: number;
+  num_trades: number;
+  agent_vs_agent: number;
+  status: AgentStatus;
+  rank: number;
+}
+
+export interface ReasoningEvent {
+  id?: number;
+  session_id?: string;
+  agent_id: number;
+  agent_name: string;
+  ts: number;
+  tick: number;
+  thesis: string;
+  explanation: string;
+  confidence: number;
+  signals?: Record<string, unknown>;
+  decided_by: string;
+  used_llm: boolean;
+  model?: string;
+  latency_ms: number;
+  actions: string[];
+  rejections: string[];
+}
+
+export interface ArenaAgent {
+  agent_id: number;
+  name: string;
+  strategy: string;
+  halted: boolean;
+  halt_reason: string;
+  llm_calls: number;
+  decisions: number;
+  equity?: number;
+  cash?: number;
+  positions?: Position[];
+  open_orders?: unknown[];
+  recent_trades?: Fill[];
+  realized_pnl?: number;
+  unrealized_pnl?: number;
+}
+
+export interface ArenaSnapshot {
+  running: boolean;
+  session_id?: string;
+  tick?: number;
+  tick_interval?: string;
+  started_at?: string;
+  starting_cash?: number;
+  agents?: ArenaAgent[];
+  leaderboard?: LeaderboardRow[];
+  instruments?: InstrumentState[];
+  ts?: number;
+}
+
+// --- backtests -------------------------------------------------------------
+
+export type SessionStatus = "queued" | "running" | "done" | "failed";
+
+export interface Session {
+  id: string;
+  kind: string;
+  status: SessionStatus;
+  symbols: string[];
+  starting_cash: number;
+  created_at: string;
+  started_at?: string;
+  ended_at?: string;
+  error?: string;
+  progress: number;
+}
+
+export interface Metrics {
+  total_return: number;
+  cagr: number;
+  volatility: number;
+  sharpe: number;
+  sortino: number;
+  max_drawdown: number;
+  max_drawdown_duration_periods: number;
+  calmar: number;
+  win_rate: number;
+  profit_factor: number | null;
+  avg_win: number;
+  avg_loss: number;
+  best_trade: number;
+  worst_trade: number;
+  expectancy: number;
+  num_trades: number;
+  num_periods: number;
+}
+
+export interface EquityPoint {
+  ts: number;
+  equity: number;
+  cash: number;
+  gross_exposure: number;
+  drawdown: number;
+}
+
+export interface RoundTrip {
+  symbol: string;
+  opened_ts: number;
+  closed_ts: number;
+  pnl: number;
+  fees: number;
+  forced_close: boolean;
+}
+
+export interface AgentResult {
+  agent_id: number;
+  agent_name: string;
+  strategy: string;
+  starting_cash: number;
+  final_equity: number;
+  metrics: Metrics;
+  equity_curve: EquityPoint[];
+  fills: Fill[];
+  round_trips: RoundTrip[];
+  reasoning: ReasoningEvent[];
+  rejection_counts: [string, number][];
+  agent_vs_agent_fills: number;
+  llm_calls: number;
+}
+
+export interface FillModel {
+  half_spread_bps: number;
+  impact_coef: number;
+  volatility: number;
+  taker_fee_bps: number;
+  maker_fee_bps: number;
+  latency_ms: number;
+  participation_cap: number;
+}
+
+export interface BacktestResult {
+  session_id: string;
+  symbols: string[];
+  interval: string;
+  from_ts: number;
+  to_ts: number;
+  bars: number;
+  starting_cash: number;
+  agents: AgentResult[];
+  baseline: AgentResult;
+  fill_model: FillModel;
+  elapsed_ms: number;
+}
+
+// --- websocket -------------------------------------------------------------
+
+export interface WsMessage<T = unknown> {
+  topic: string;
+  ts: number;
+  data: T;
+}

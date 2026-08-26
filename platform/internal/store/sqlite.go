@@ -521,6 +521,20 @@ func (s *SQLite) ListReasoning(ctx context.Context, sessionID string, limit int)
 		e.Signals = json.RawMessage(signals)
 		_ = json.Unmarshal([]byte(actions), &e.Actions)
 		_ = json.Unmarshal([]byte(rejections), &e.Rejections)
+		// A nil slice marshals to JSON `null`, not `[]`. Every consumer then
+		// has to guard, and the one that forgets crashes — which is how the
+		// dashboard first white-screened on an event that happened to have no
+		// rejections. Normalise here so the API's contract is simply "always
+		// an array".
+		if e.Actions == nil {
+			e.Actions = []string{}
+		}
+		if e.Rejections == nil {
+			e.Rejections = []string{}
+		}
+		if len(e.Signals) == 0 {
+			e.Signals = json.RawMessage(`{}`)
+		}
 		out = append(out, e)
 	}
 	return out, rows.Err()

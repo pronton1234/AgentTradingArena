@@ -6,9 +6,11 @@
 package api
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -138,6 +140,15 @@ func (s *Server) cors(next http.Handler) http.Handler {
 	})
 }
 
+// statusRecorder wraps a ResponseWriter to capture the status code.
+//
+// The delegating Hijack is not optional. A WebSocket upgrade takes the raw
+// connection over from net/http, which it can only do if the ResponseWriter it
+// is handed implements http.Hijacker — and a wrapper that does not implement it
+// silently hides the capability of the writer underneath. The failure mode is
+// a bare HTTP 500 on every upgrade with nothing in the logs to say why, which
+// is exactly what happened: the dashboard loaded, showed data from REST, and
+// sat at "reconnecting" forever.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
@@ -148,9 +159,21 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
-// Hijack lets the WebSocket upgrade through the logging wrapper.
-func (r *statusRecorder) Hijack() (interface{ Close() error }, error) {
-	return nil, errors.New("not supported")
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hijacker, ok := r.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("the underlying ResponseWriter cannot be hijacked")
+	}
+	r.status = http.StatusSwitchingProtocols
+	return hijacker.Hijack()
+}
+
+// Flush keeps streaming responses working through the wrapper for the same
+// reason: a wrapper that drops an interface takes the behaviour with it.
+func (r *statusRecorder) Flush() {
+	if flusher, ok := r.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
 }
 
 // --- handlers --------------------------------------------------------------

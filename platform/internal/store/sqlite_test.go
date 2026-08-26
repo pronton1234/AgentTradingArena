@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -358,5 +359,46 @@ func TestEmptyBatchesAreNoOps(t *testing.T) {
 	}
 	if err := s.AppendReasoning(ctx, nil); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestReasoningArraysComeBackAsArraysNeverNull(t *testing.T) {
+	// A nil slice marshals to JSON `null`. The dashboard read `actions.length`
+	// and white-screened the whole page on the first event that happened to
+	// have no rejections. The API's contract is "always an array".
+	ctx := context.Background()
+	s := newStore(t)
+
+	if err := s.AppendReasoning(ctx, []model.ReasoningEvent{{
+		SessionID: "s", AgentID: 1, AgentName: "quiet", TsNano: 1,
+		Thesis: "no signal",
+		// Actions, Rejections and Signals all left nil on purpose.
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	events, err := s.ListReasoning(ctx, "s", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events", len(events))
+	}
+	e := events[0]
+	if e.Actions == nil {
+		t.Error("actions came back nil, which serializes to null")
+	}
+	if e.Rejections == nil {
+		t.Error("rejections came back nil, which serializes to null")
+	}
+
+	encoded, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{`"actions":null`, `"rejections":null`, `"signals":null`} {
+		if strings.Contains(string(encoded), forbidden) {
+			t.Errorf("encoded event contains %s: %s", forbidden, encoded)
+		}
 	}
 }

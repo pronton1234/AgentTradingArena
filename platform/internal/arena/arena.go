@@ -529,6 +529,15 @@ done:
 		rejectionLabels = append(rejectionLabels, "agent error: "+*decision.Error)
 	}
 
+	// Empty slices, never nil: a nil slice marshals to JSON `null`, and a
+	// browser that assumed an array is what it says it is then crashes.
+	if actionLabels == nil {
+		actionLabels = []string{}
+	}
+	if rejectionLabels == nil {
+		rejectionLabels = []string{}
+	}
+
 	event := model.ReasoningEvent{
 		SessionID:   a.opts.SessionID,
 		AgentID:     c.ID,
