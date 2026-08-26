@@ -1,0 +1,152 @@
+{
+  "$comment": "Golden vectors for the pre-trade risk gate. Implemented twice — Rust (engine/crates/arena-sim/src/risk.rs) for backtests, Go (platform/internal/risk) for the live arena — and both are tested against this file. Adding a rule means adding a vector here first.",
+  "default_limits": {
+    "max_position_notional": 50000.0,
+    "max_gross_exposure": 100000.0,
+    "max_order_notional": 25000.0,
+    "max_orders_per_tick": 3,
+    "max_drawdown_frac": 0.30,
+    "price_collar_frac": 0.10,
+    "allow_short": true,
+    "allowed_symbols": ["BTC-USD", "ETH-USD"]
+  },
+  "default_state": {
+    "equity": 100000.0,
+    "peak_equity": 100000.0,
+    "gross_exposure": 0.0,
+    "position_qty": 0.0,
+    "orders_this_tick": 0,
+    "halted": false
+  },
+  "default_order": {
+    "symbol": "BTC-USD",
+    "side": "buy",
+    "qty": 0.1,
+    "reference_price": 60000.0,
+    "mid_price": 60000.0,
+    "limit_price": null,
+    "market_open": true
+  },
+  "vectors": [
+    {
+      "name": "a normal order is allowed",
+      "expect": "allow"
+    },
+    {
+      "name": "an order above the per-order notional cap is refused",
+      "order": { "qty": 1.0 },
+      "expect": "order_notional"
+    },
+    {
+      "name": "accumulating past the position cap is refused",
+      "state": { "position_qty": 0.8, "gross_exposure": 48000.0 },
+      "order": { "qty": 0.2 },
+      "expect": "position_notional"
+    },
+    {
+      "name": "reducing a position is allowed even at the gross exposure cap",
+      "state": { "position_qty": 0.8, "gross_exposure": 100000.0 },
+      "order": { "side": "sell", "qty": 0.4 },
+      "expect": "allow"
+    },
+    {
+      "name": "the per-order cap applies to closing orders too",
+      "state": { "position_qty": 1.0, "gross_exposure": 60000.0 },
+      "order": { "side": "sell", "qty": 1.0 },
+      "expect": "order_notional"
+    },
+    {
+      "name": "shorting is refused when disallowed",
+      "limits": { "allow_short": false },
+      "order": { "side": "sell" },
+      "expect": "short_not_allowed"
+    },
+    {
+      "name": "closing a long is fine when shorting is disallowed",
+      "limits": { "allow_short": false },
+      "state": { "position_qty": 0.4 },
+      "order": { "side": "sell", "qty": 0.4 },
+      "expect": "allow"
+    },
+    {
+      "name": "overshooting a close into a short is refused",
+      "limits": { "allow_short": false },
+      "state": { "position_qty": 0.4 },
+      "order": { "side": "sell", "qty": 0.41 },
+      "expect": "short_not_allowed"
+    },
+    {
+      "name": "a fat-finger limit price is caught by the collar",
+      "order": { "limit_price": 600000.0 },
+      "expect": "price_collar"
+    },
+    {
+      "name": "a limit price inside the collar passes",
+      "order": { "limit_price": 59000.0 },
+      "expect": "allow"
+    },
+    {
+      "name": "the order rate limit binds within a tick",
+      "state": { "orders_this_tick": 3 },
+      "expect": "order_rate"
+    },
+    {
+      "name": "a symbol outside the agent's universe is refused",
+      "order": { "symbol": "DOGE-USD" },
+      "expect": "symbol_not_allowed"
+    },
+    {
+      "name": "a closed market is refused",
+      "order": { "market_open": false },
+      "expect": "market_closed"
+    },
+    {
+      "name": "breaching the drawdown limit halts the agent",
+      "state": { "equity": 65000.0 },
+      "expect": "max_drawdown",
+      "halt": true
+    },
+    {
+      "name": "drawdown is measured from the peak, not the start",
+      "state": { "peak_equity": 200000.0, "equity": 150000.0 },
+      "expect": "allow"
+    },
+    {
+      "name": "drawdown from a high peak still halts",
+      "state": { "peak_equity": 200000.0, "equity": 130000.0 },
+      "expect": "max_drawdown",
+      "halt": true
+    },
+    {
+      "name": "an already halted agent stays rejected",
+      "state": { "halted": true },
+      "expect": "halted"
+    },
+    {
+      "name": "a zero quantity is refused",
+      "order": { "qty": 0.0 },
+      "expect": "invalid_qty"
+    },
+    {
+      "name": "a negative quantity is refused",
+      "order": { "qty": -1.0 },
+      "expect": "invalid_qty"
+    },
+    {
+      "name": "a missing price is refused",
+      "order": { "reference_price": 0.0 },
+      "expect": "no_price"
+    },
+    {
+      "name": "a non-positive limit price is refused",
+      "order": { "limit_price": -5.0 },
+      "expect": "invalid_limit"
+    },
+    {
+      "name": "gross exposure across instruments is capped",
+      "state": { "gross_exposure": 90000.0, "position_qty": 0.0 },
+      "order": { "qty": 0.3 },
+      "expect": "gross_exposure"
+    }
+  ]
+}

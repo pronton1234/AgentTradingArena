@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/arena-core",
     "crates/arena-kernels",
+    "crates/arena-sim",
+    "crates/arena-engine",
 ]
 
 [workspace.package]

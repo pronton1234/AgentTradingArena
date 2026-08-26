@@ -113,6 +113,23 @@ impl Kernels {
         }
     }
 
+    /// Adverse price drift, as a fraction of price, expected while an order is
+    /// in flight.
+    pub fn latency_drift_frac(&self, params: &FfiFillParams) -> f64 {
+        match self.backend {
+            Backend::Cpp => ffi::ffi::latency_drift_frac(params),
+            Backend::Rust => reference::latency_drift_frac(params),
+        }
+    }
+
+    /// Square-root market-impact cost as a fraction of price.
+    pub fn impact_frac(&self, qty: f64, params: &FfiFillParams) -> f64 {
+        match self.backend {
+            Backend::Cpp => ffi::ffi::impact_frac(qty, params),
+            Backend::Rust => reference::impact_frac(qty, params),
+        }
+    }
+
     pub fn max_drawdown(&self, equity: &[f64]) -> f64 {
         match self.backend {
             Backend::Cpp => ffi::ffi::max_drawdown(equity),

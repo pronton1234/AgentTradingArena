@@ -1,0 +1,73 @@
+{
+  "session_id": "example-job",
+  "symbols": [
+    {
+      "symbol": "BTC-USD",
+      "path": "data/BTC-USD-1d.csv",
+      "class": "crypto"
+    },
+    {
+      "symbol": "AAPL",
+      "path": "data/AAPL-1d.csv",
+      "class": "equity"
+    }
+  ],
+  "interval": "1d",
+  "from": "2023-01-01",
+  "to": "2024-12-31",
+  "starting_cash": 100000.0,
+  "fill_model": {
+    "half_spread_bps": 5.0,
+    "impact_coef": 0.5,
+    "volatility": 0.6,
+    "taker_fee_bps": 6.0,
+    "maker_fee_bps": 2.0,
+    "latency_ms": 50.0,
+    "participation_cap": 0.05
+  },
+  "agents": [
+    {
+      "agent_id": 1,
+      "name": "momentum-opus",
+      "strategy": "momentum",
+      "config": {
+        "model": "claude-opus-5"
+      },
+      "risk_limits": null
+    },
+    {
+      "agent_id": 2,
+      "name": "contrarian-sonnet",
+      "strategy": "contrarian",
+      "config": {
+        "model": "claude-sonnet-5"
+      },
+      "risk_limits": null
+    },
+    {
+      "agent_id": 3,
+      "name": "maker-haiku",
+      "strategy": "market_maker",
+      "config": {
+        "model": "claude-haiku-4-5-20251001"
+      },
+      "risk_limits": null
+    }
+  ],
+  "warmup_bars": 40,
+  "llm_every_n": 20,
+  "history_window": 400,
+  "indicators": {
+    "fast": 10,
+    "slow": 30,
+    "rsi_window": 14,
+    "atr_window": 14,
+    "zscore_window": 20,
+    "vol_window": 20,
+    "momentum_window": 10,
+    "bollinger_k": 2.0,
+    "periods_per_year": 365.0
+  },
+  "agent_url": "http://127.0.0.1:8100",
+  "agent_timeout_ms": 15000
+}

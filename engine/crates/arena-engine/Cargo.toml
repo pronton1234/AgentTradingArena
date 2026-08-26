@@ -1,0 +1,21 @@
+[package]
+name = "arena-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "arena-engine"
+path = "src/main.rs"
+
+[dependencies]
+arena-core = { path = "../arena-core" }
+arena-kernels = { path = "../arena-kernels" }
+arena-sim = { path = "../arena-sim" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+chrono.workspace = true
