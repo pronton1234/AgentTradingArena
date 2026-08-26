@@ -16,6 +16,7 @@ import (
 
 	"github.com/pronton1234/agent-trading-arena/platform/internal/api"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/arena"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/auth"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/config"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/engineproc"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/jobs"
@@ -93,6 +94,16 @@ func run() error {
 
 	hub := ws.NewHub(log, cfg.CORSOrigins)
 
+	// Sign-in. Without a mail provider the links are printed to the log, which
+	// is faster than checking an inbox while developing and says loudly that
+	// email is not configured.
+	var mailer auth.Mailer = auth.LogMailer{Log: log}
+	if cfg.ResendAPIKey != "" {
+		mailer = auth.NewResendMailer(cfg.ResendAPIKey, cfg.MailFrom)
+		log.Info("email configured", "from", cfg.MailFrom)
+	}
+	authService := auth.New(st, mailer, cfg.PublicBaseURL, log)
+
 	// Serve the built dashboard from this process when one exists, so the whole
 	// app is a single origin on one port. Absent in development, where Vite
 	// serves it and proxies the API.
@@ -114,6 +125,7 @@ func run() error {
 		CORSOrigins: cfg.CORSOrigins,
 		WS:          hub,
 		Static:      static,
+		Auth:        authService,
 		// 120 authenticated requests a minute per key: enough for an owner to
 		// poll their agent's standing, far short of monopolising the service.
 		Limiter: api.NewRateLimiter(120, time.Minute),

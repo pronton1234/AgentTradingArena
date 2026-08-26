@@ -46,6 +46,31 @@ func Open(path string) (*SQLite, error) {
 }
 
 const schema = `
+CREATE TABLE IF NOT EXISTS users (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  email      TEXT NOT NULL UNIQUE,
+  handle     TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_seen  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS magic_links (
+  token_hash TEXT PRIMARY KEY,
+  email      TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at    INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_magic_expiry ON magic_links(expires_at);
+
+CREATE TABLE IF NOT EXISTS login_sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_login_expiry ON login_sessions(expires_at);
+
 CREATE TABLE IF NOT EXISTS agents (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   name          TEXT NOT NULL UNIQUE,
@@ -55,6 +80,7 @@ CREATE TABLE IF NOT EXISTS agents (
   webhook_url   TEXT NOT NULL DEFAULT '',
   owner_key_hash TEXT NOT NULL DEFAULT '',
   owner_label   TEXT NOT NULL DEFAULT '',
+  owner_user_id INTEGER NOT NULL DEFAULT 0,
   status        TEXT NOT NULL DEFAULT 'active',
   created_at    INTEGER NOT NULL
 );
@@ -156,12 +182,82 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id, id);
 `
 
+// addedColumns are columns introduced after a table first shipped.
+//
+// CREATE TABLE IF NOT EXISTS does nothing to a table that already exists, so a
+// new column in `schema` above reaches a fresh database and silently misses
+// every existing one — and the failure surfaces later as "no such column" from
+// an index or a query, far from the change that caused it. These are applied
+// explicitly.
+var addedColumns = []struct{ table, column, definition string }{
+	{"agents", "owner_user_id", "INTEGER NOT NULL DEFAULT 0"},
+}
+
 func (s *SQLite) migrate(ctx context.Context) error {
+	// Tables and indexes first, minus anything that depends on a column the
+	// existing database may not have yet.
 	if _, err := s.db.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("applying schema: %w", err)
 	}
+	if err := s.addMissingColumns(ctx); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, lateIndexes); err != nil {
+		return fmt.Errorf("applying indexes: %w", err)
+	}
 	return nil
 }
+
+// addMissingColumns brings an existing database up to the current shape.
+//
+// It asks the database what it actually has rather than trying an ALTER and
+// swallowing the error, so a genuine failure is still a failure.
+func (s *SQLite) addMissingColumns(ctx context.Context) error {
+	for _, c := range addedColumns {
+		has, err := s.hasColumn(ctx, c.table, c.column)
+		if err != nil {
+			return err
+		}
+		if has {
+			continue
+		}
+		stmt := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", c.table, c.column, c.definition)
+		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("adding %s.%s: %w", c.table, c.column, err)
+		}
+	}
+	return nil
+}
+
+func (s *SQLite) hasColumn(ctx context.Context, table, column string) (bool, error) {
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid        int
+			name, kind string
+			notNull    int
+			dflt       sql.NullString
+			pk         int
+		)
+		if err := rows.Scan(&cid, &name, &kind, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// lateIndexes reference columns that may have just been added, so they run
+// after the migration step rather than inside `schema`.
+const lateIndexes = `
+CREATE INDEX IF NOT EXISTS idx_agents_owner ON agents(owner_user_id);
+`
 
 func (s *SQLite) Close() error { return s.db.Close() }
 
@@ -178,10 +274,10 @@ func (s *SQLite) CreateAgent(ctx context.Context, a *model.Agent) error {
 		a.Status = model.StatusActive
 	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO agents (name, kind, strategy, config, webhook_url, owner_key_hash, owner_label, status, created_at)
-		 VALUES (?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO agents (name, kind, strategy, config, webhook_url, owner_key_hash, owner_label, owner_user_id, status, created_at)
+		 VALUES (?,?,?,?,?,?,?,?,?,?)`,
 		a.Name, a.Kind, a.Strategy, string(a.Config), a.WebhookURL,
-		a.OwnerKeyHash, a.OwnerLabel, a.Status, a.CreatedAt.UnixNano())
+		a.OwnerKeyHash, a.OwnerLabel, a.OwnerUserID, a.Status, a.CreatedAt.UnixNano())
 	if err != nil {
 		return err
 	}
@@ -194,7 +290,7 @@ func scanAgent(row interface{ Scan(...any) error }) (*model.Agent, error) {
 	var cfg string
 	var created int64
 	err := row.Scan(&a.ID, &a.Name, &a.Kind, &a.Strategy, &cfg, &a.WebhookURL,
-		&a.OwnerKeyHash, &a.OwnerLabel, &a.Status, &created)
+		&a.OwnerKeyHash, &a.OwnerLabel, &a.OwnerUserID, &a.Status, &created)
 	if err == sql.ErrNoRows {
 		return nil, ErrNotFound
 	}
@@ -206,7 +302,7 @@ func scanAgent(row interface{ Scan(...any) error }) (*model.Agent, error) {
 	return &a, nil
 }
 
-const agentCols = `id, name, kind, strategy, config, webhook_url, owner_key_hash, owner_label, status, created_at`
+const agentCols = `id, name, kind, strategy, config, webhook_url, owner_key_hash, owner_label, owner_user_id, status, created_at`
 
 func (s *SQLite) GetAgent(ctx context.Context, id int64) (*model.Agent, error) {
 	return scanAgent(s.db.QueryRowContext(ctx, `SELECT `+agentCols+` FROM agents WHERE id = ?`, id))

@@ -110,8 +110,11 @@ type Agent struct {
 	WebhookURL string `json:"webhook_url,omitempty"`
 	// Hash of the owner's API key. The key itself is shown once at creation and
 	// never stored.
-	OwnerKeyHash string      `json:"-"`
-	OwnerLabel   string      `json:"owner_label,omitempty"`
+	OwnerKeyHash string `json:"-"`
+	OwnerLabel   string `json:"owner_label,omitempty"`
+	// The account that created this agent. Zero for agents registered by API
+	// key alone, which is still supported for webhook owners.
+	OwnerUserID int64       `json:"owner_user_id,omitempty"`
 	Status       AgentStatus `json:"status"`
 	CreatedAt    time.Time   `json:"created_at"`
 }
@@ -239,3 +242,39 @@ type StrategyNote struct {
 // NowNano is the platform's clock. Everything timestamps in nanoseconds since
 // epoch to match the engine, which has no other notion of time.
 func NowNano() int64 { return time.Now().UnixNano() }
+
+// --- accounts ---------------------------------------------------------------
+//
+// Named User and LoginSession rather than Session, because Session above is
+// already a *trading* session. Two things called Session in one package is how
+// you end up passing the wrong one to a function that accepts both.
+
+type User struct {
+	ID    int64  `json:"id"`
+	Email string `json:"email"`
+	// A short display name derived from the email, so a leaderboard shows
+	// "sanika" rather than a full address. People do not expect their email
+	// address on a public board.
+	Handle    string    `json:"handle"`
+	CreatedAt time.Time `json:"created_at"`
+	LastSeen  time.Time `json:"last_seen"`
+}
+
+// LoginSession is a browser session, created after a magic link is used.
+type LoginSession struct {
+	// The opaque cookie value is never stored; only its hash.
+	TokenHash string    `json:"-"`
+	UserID    int64     `json:"user_id"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// MagicLink is a single-use email login token.
+type MagicLink struct {
+	TokenHash string
+	Email     string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	// Set when redeemed, so a link cannot be replayed out of someone's inbox.
+	UsedAt *time.Time
+}

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pronton1234/agent-trading-arena/platform/internal/auth"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/jobs"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/marketdata"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/model"
@@ -39,6 +40,9 @@ type Server struct {
 	// Serves the built dashboard, when one has been built. Nil in development,
 	// where Vite serves it.
 	Static http.Handler
+	// Sign-in. Nil disables the account routes entirely, which is a valid way
+	// to run the platform privately.
+	Auth *auth.Service
 
 	// Per-key request limiter for authenticated routes.
 	Limiter *RateLimiter
@@ -59,6 +63,8 @@ type ArenaHandle interface {
 
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
+
+	s.registerAuthRoutes(mux)
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/instruments", s.listInstruments)
@@ -318,6 +324,17 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 		OwnerKeyHash: hash,
 		OwnerLabel:   req.OwnerLabel,
 		Status:       model.StatusActive,
+	}
+	// Attach the account when one is signed in, so the agent shows up under
+	// "my agents". Registering with no account still works — that is the path
+	// a webhook owner scripting against the API takes.
+	if s.Auth != nil {
+		if user, ok := s.Auth.UserFromRequest(r); ok {
+			agent.OwnerUserID = user.ID
+			if agent.OwnerLabel == "" {
+				agent.OwnerLabel = user.Handle
+			}
+		}
 	}
 	if err := s.Store.CreateAgent(r.Context(), agent); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {

@@ -1,22 +1,35 @@
-import { useEffect, useState } from "react";
-import { api } from "./api/client";
+import { useCallback, useEffect, useState } from "react";
+import { SignIn } from "./components/SignIn";
 import { Backtests } from "./pages/Backtests";
 import { BacktestResult } from "./pages/BacktestResult";
+import { Landing } from "./pages/Landing";
 import { LiveArena } from "./pages/LiveArena";
 
-type View = { name: "arena" } | { name: "backtests" } | { name: "result"; id: string };
+const GITHUB_URL = "https://github.com/pronton1234/agent-trading-arena";
+
+type View =
+  | { name: "home" }
+  | { name: "arena" }
+  | { name: "backtests" }
+  | { name: "result"; id: string };
+
+interface Me {
+  signed_in: boolean;
+  user?: { id: number; handle: string; email: string };
+}
 
 /**
- * Routing is a state variable rather than a router.
+ * Routing is a state variable kept in sync with the hash.
  *
- * Three views and no deep-linking requirement yet; a router would be more
- * configuration than navigation. The hash is kept in sync so a reload lands
- * back where you were, which is the one thing you actually miss without one.
+ * Four views and no need for nested routes or loaders, so a router would be
+ * more configuration than navigation. The hash keeps deep links and reloads
+ * working, which is the one thing you actually miss without one.
  */
 export function App() {
   const [view, setView] = useState<View>(() => parseHash(window.location.hash));
-  const [health, setHealth] = useState<{ version: string; live_session: string } | null>(null);
-  const [now, setNow] = useState(() => new Date());
+  const [me, setMe] = useState<Me>({ signed_in: false });
+  const [showSignIn, setShowSignIn] = useState(false);
+  const [banner, setBanner] = useState<string | null>(null);
 
   useEffect(() => {
     const onHashChange = () => setView(parseHash(window.location.hash));
@@ -28,17 +41,36 @@ export function App() {
     window.location.hash = toHash(view);
   }, [view]);
 
-  useEffect(() => {
-    const load = () => api.health().then(setHealth).catch(() => setHealth(null));
-    load();
-    const id = window.setInterval(load, 20_000);
-    return () => window.clearInterval(id);
+  const refreshMe = useCallback(() => {
+    fetch("/api/me")
+      .then((r) => r.json())
+      .then(setMe)
+      .catch(() => setMe({ signed_in: false }));
   }, []);
 
+  useEffect(refreshMe, [refreshMe]);
+
+  // The sign-in callback redirects back with a marker; report the outcome once
+  // and take it out of the URL so a reload does not repeat the message.
   useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+    const params = new URLSearchParams(window.location.search);
+    const signin = params.get("signin");
+    if (!signin) return;
+    setBanner(
+      signin === "ok"
+        ? "You're signed in."
+        : "That sign-in link had expired or had already been used. Try again.",
+    );
+    if (signin === "ok") refreshMe();
+    window.history.replaceState({}, "", window.location.pathname + window.location.hash);
+    const timer = window.setTimeout(() => setBanner(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [refreshMe]);
+
+  const signOut = async () => {
+    await fetch("/api/auth/signout", { method: "POST" });
+    setMe({ signed_in: false });
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
@@ -47,16 +79,21 @@ export function App() {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "16px 26px",
+          padding: "14px 26px",
           borderBottom: "1px solid var(--rule)",
           flexShrink: 0,
+          gap: 16,
         }}
       >
-        <div style={{ display: "flex", alignItems: "baseline", gap: 22 }}>
-          <div className="serif" style={{ fontSize: 25 }}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 22, minWidth: 0 }}>
+          <button
+            onClick={() => setView({ name: "home" })}
+            className="serif"
+            style={{ fontSize: 22, whiteSpace: "nowrap" }}
+          >
             Agent Trading Arena
-          </div>
-          <nav style={{ display: "flex", gap: 4 }}>
+          </button>
+          <nav style={{ display: "flex", gap: 2 }}>
             <NavButton active={view.name === "arena"} onClick={() => setView({ name: "arena" })}>
               Live
             </NavButton>
@@ -64,42 +101,80 @@ export function App() {
               active={view.name === "backtests" || view.name === "result"}
               onClick={() => setView({ name: "backtests" })}
             >
-              Backtests
+              Backtest
             </NavButton>
           </nav>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 22 }}>
-          {health?.live_session ? (
-            <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-              <div
-                style={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: "50%",
-                  background: "var(--green)",
-                  boxShadow: "0 0 9px var(--green)",
-                }}
-              />
-              <span className="num" style={{ fontSize: 11, color: "var(--green)" }}>
-                {health.live_session}
+        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          {me.signed_in ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span className="num" style={{ fontSize: 12, color: "var(--ink-dim)" }}>
+                {me.user?.handle}
               </span>
+              <button onClick={signOut} className="label" style={{ color: "var(--ink-faint)" }}>
+                sign out
+              </button>
             </div>
           ) : (
-            <span className="num" style={{ fontSize: 11, color: "var(--ink-faint)" }}>
-              no live session
-            </span>
+            <button
+              onClick={() => setShowSignIn(true)}
+              style={{ fontSize: 12.5, color: "var(--amber)" }}
+            >
+              Sign in
+            </button>
           )}
-          <span className="num" style={{ fontSize: 12, color: "var(--ink-dim)" }}>
-            {now.toLocaleTimeString("en-US", { hour12: false })}
-          </span>
+
+          <a
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noreferrer noopener"
+            aria-label="Source on GitHub"
+            title="Source on GitHub"
+            style={{ display: "flex", color: "var(--ink-dim)", borderBottom: "none" }}
+          >
+            <GitHubMark />
+          </a>
         </div>
       </header>
 
+      {banner && (
+        <div
+          role="status"
+          style={{
+            padding: "9px 26px",
+            background: "var(--ground-raised)",
+            borderBottom: "1px solid var(--rule)",
+            fontSize: 12.5,
+            color: "var(--ink-muted)",
+          }}
+        >
+          {banner}
+        </div>
+      )}
+
+      {view.name === "home" && (
+        <Landing
+          signedIn={me.signed_in}
+          onWatchLive={() => setView({ name: "arena" })}
+          onBacktest={() => setView({ name: "backtests" })}
+          onBuildAgent={() => (me.signed_in ? setView({ name: "backtests" }) : setShowSignIn(true))}
+        />
+      )}
       {view.name === "arena" && <LiveArena />}
       {view.name === "backtests" && <Backtests onOpen={(id) => setView({ name: "result", id })} />}
       {view.name === "result" && (
         <BacktestResult id={view.id} onBack={() => setView({ name: "backtests" })} />
+      )}
+
+      {showSignIn && (
+        <SignIn
+          onClose={() => setShowSignIn(false)}
+          onSignedIn={() => {
+            setShowSignIn(false);
+            refreshMe();
+          }}
+        />
       )}
     </div>
   );
@@ -131,6 +206,14 @@ function NavButton({
   );
 }
 
+function GitHubMark() {
+  return (
+    <svg width="19" height="19" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+    </svg>
+  );
+}
+
 function parseHash(hash: string): View {
   const clean = hash.replace(/^#\/?/, "");
   if (clean.startsWith("backtests/")) {
@@ -138,13 +221,16 @@ function parseHash(hash: string): View {
     if (id) return { name: "result", id };
   }
   if (clean === "backtests") return { name: "backtests" };
-  return { name: "arena" };
+  if (clean === "live" || clean === "arena") return { name: "arena" };
+  return { name: "home" };
 }
 
 function toHash(view: View): string {
   switch (view.name) {
-    case "arena":
+    case "home":
       return "#/";
+    case "arena":
+      return "#/live";
     case "backtests":
       return "#/backtests";
     case "result":

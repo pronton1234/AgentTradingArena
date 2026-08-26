@@ -19,8 +19,21 @@ import (
 var ErrNotFound = errors.New("not found")
 
 type Store interface {
+	// Accounts
+	UpsertUserByEmail(ctx context.Context, email string) (*model.User, error)
+	GetUser(ctx context.Context, id int64) (*model.User, error)
+	CreateMagicLink(ctx context.Context, link model.MagicLink) error
+	// RedeemMagicLink consumes a link atomically and returns the email it was
+	// issued for. Atomicity is the whole point: a link forwarded or leaked from
+	// an inbox must work exactly once.
+	RedeemMagicLink(ctx context.Context, tokenHash string) (string, error)
+	CreateLoginSession(ctx context.Context, s model.LoginSession) error
+	UserBySessionToken(ctx context.Context, tokenHash string) (*model.User, error)
+	DeleteLoginSession(ctx context.Context, tokenHash string) error
+
 	// Agents
 	CreateAgent(ctx context.Context, a *model.Agent) error
+	ListAgentsForUser(ctx context.Context, userID int64) ([]model.Agent, error)
 	GetAgent(ctx context.Context, id int64) (*model.Agent, error)
 	GetAgentByName(ctx context.Context, name string) (*model.Agent, error)
 	ListAgents(ctx context.Context) ([]model.Agent, error)

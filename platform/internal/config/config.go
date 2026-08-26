@@ -55,6 +55,12 @@ type Config struct {
 
 	// LLM budget for live ticks. 1 means every tick.
 	LLMEveryNTicks int
+
+	// Accounts. Without a Resend key the platform prints sign-in links to the
+	// log instead of emailing them, which is the right default for local work.
+	PublicBaseURL string
+	ResendAPIKey  string
+	MailFrom      string
 }
 
 func Load() (Config, error) {
@@ -83,6 +89,9 @@ func Load() (Config, error) {
 		KalshiBaseURL:      env("KALSHI_BASE_URL", "https://api.elections.kalshi.com/trade-api/v2"),
 		EquityQuoteBaseURL: env("ARENA_EQUITY_QUOTE_URL", "https://query1.finance.yahoo.com"),
 		LLMEveryNTicks:     envInt("ARENA_LLM_EVERY_N_TICKS", 1),
+		PublicBaseURL:      env("ARENA_PUBLIC_URL", "http://localhost:8080"),
+		ResendAPIKey:       env("RESEND_API_KEY", ""),
+		MailFrom:           env("ARENA_MAIL_FROM", "Agent Trading Arena <onboarding@resend.dev>"),
 	}
 
 	if c.MaxBacktestJobs < 1 {

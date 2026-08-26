@@ -402,3 +402,70 @@ func TestReasoningArraysComeBackAsArraysNeverNull(t *testing.T) {
 		}
 	}
 }
+
+func TestAnExistingDatabaseGainsNewColumns(t *testing.T) {
+	// CREATE TABLE IF NOT EXISTS does nothing to a table that already exists,
+	// so a new column reaches fresh databases and silently misses every
+	// existing one. This shipped broken: the platform refused to start with
+	// "no such column: owner_user_id" against a database from the day before.
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "upgrade.db")
+
+	// A database created before the column existed.
+	first, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := &model.Agent{Name: "before", Kind: model.KindHosted, Strategy: "momentum"}
+	if err := first.CreateAgent(ctx, agent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.db.ExecContext(ctx, `ALTER TABLE agents DROP COLUMN owner_user_id`); err != nil {
+		t.Skipf("this SQLite build cannot drop a column: %v", err)
+	}
+	first.Close()
+
+	// Reopening must migrate it rather than fail.
+	second, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopening a database without the column failed: %v", err)
+	}
+	defer second.Close()
+
+	got, err := second.GetAgent(ctx, agent.ID)
+	if err != nil {
+		t.Fatalf("reading an agent after migration: %v", err)
+	}
+	if got.Name != "before" {
+		t.Errorf("the existing row did not survive: %+v", got)
+	}
+	if got.OwnerUserID != 0 {
+		t.Errorf("the new column should default to 0, got %d", got.OwnerUserID)
+	}
+}
+
+func TestAgentsAreListedForTheirOwner(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+
+	mine := &model.Agent{Name: "mine", Kind: model.KindHosted, Strategy: "momentum", OwnerUserID: 7}
+	theirs := &model.Agent{Name: "theirs", Kind: model.KindHosted, Strategy: "contrarian", OwnerUserID: 9}
+	unowned := &model.Agent{Name: "unowned", Kind: model.KindWebhook, Strategy: "momentum"}
+	for _, a := range []*model.Agent{mine, theirs, unowned} {
+		if err := s.CreateAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	list, err := s.ListAgentsForUser(ctx, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Name != "mine" {
+		t.Errorf("one user saw another's agents: %+v", list)
+	}
+	// An unowned agent belongs to nobody's list, not everybody's.
+	if got, _ := s.ListAgentsForUser(ctx, 0); len(got) != 0 {
+		t.Errorf("user 0 saw %d agents", len(got))
+	}
+}
