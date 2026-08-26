@@ -1,0 +1,16 @@
+[package]
+name = "arena-kernels"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cxx.workspace = true
+serde.workspace = true
+
+[build-dependencies]
+cxx-build.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+approx.workspace = true

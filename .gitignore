@@ -1,0 +1,36 @@
+# secrets — never commit
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+
+# data
+data/
+*.csv
+!schemas/fixtures/*.csv
+
+# rust
+engine/target/
+**/*.rs.bk
+
+# go
+platform/bin/
+*.db
+*.db-shm
+*.db-wal
+
+# python
+agents/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# node
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# os
+.DS_Store
