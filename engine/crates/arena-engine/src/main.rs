@@ -8,6 +8,8 @@
 //!
 //! Logs go to stderr so stdout stays a clean machine-readable stream.
 
+mod live;
+
 use anyhow::{Context, Result};
 use arena_sim::agent::{AgentClient, HttpAgent};
 use arena_sim::backtest::{self, BacktestConfig, Progress, SymbolSpec};
@@ -52,6 +54,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Run as a long-lived engine process, taking newline-delimited JSON
+    /// commands on stdin. This is what the live arena drives.
+    Live,
     /// Print the JSON schema of a backtest job, for the platform layer.
     Spec,
 }
@@ -76,6 +81,7 @@ fn main() -> Result<()> {
             interval,
             json,
         } => run_demo(bars, &interval, json),
+        Command::Live => live::run(),
         Command::Spec => {
             println!("{}", serde_json::to_string_pretty(&BacktestConfig::default())?);
             Ok(())
