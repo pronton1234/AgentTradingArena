@@ -22,7 +22,7 @@ def test_momentum_buys_a_rising_market():
     assert len(placed) == 1
     assert placed[0].side == "buy"
     assert placed[0].qty > 0
-    assert "trending up" in r.reasoning.thesis
+    assert "climbing" in r.reasoning.thesis
 
 
 def test_momentum_holds_when_the_trend_is_inside_the_noise_band():
@@ -82,7 +82,7 @@ def test_contrarian_buys_a_market_stretched_below_its_mean():
     placed = orders(r)
     assert len(placed) == 1
     assert placed[0].side == "buy"
-    assert "sigma below" in r.reasoning.thesis
+    assert "cheap" in r.reasoning.thesis
 
 
 def test_contrarian_sells_a_market_stretched_above_its_mean():
@@ -123,7 +123,7 @@ def test_contrarian_takes_profit_once_the_market_reverts():
     )
     placed = orders(r)
     assert placed and placed[0].side == "sell"
-    assert "reverted" in r.reasoning.thesis
+    assert "back to normal" in r.reasoning.thesis
 
 
 def test_contrarian_cuts_a_fade_that_keeps_extending():
@@ -188,7 +188,7 @@ def test_market_maker_unwinds_rather_than_quoting_when_inventory_is_large():
     assert len(placed) == 1
     assert placed[0].side == "sell"
     assert placed[0].order_type == "market"
-    assert "unwinding" in r.reasoning.thesis
+    assert "too much" in r.reasoning.thesis
 
 
 def test_market_maker_stops_bidding_once_it_is_leaning_long():
@@ -330,7 +330,7 @@ def test_momentum_says_it_is_riding_a_trend_rather_than_seeing_none():
         request("momentum", technicals={"momentum": 0.26, "trend_strength": 0.05}, position_qty=5.0)
     )
     assert orders(r) == []
-    assert "riding" in r.reasoning.thesis, r.reasoning.thesis
+    assert "already holding" in r.reasoning.thesis, r.reasoning.thesis
 
 
 @pytest.mark.parametrize("strategy", ["momentum", "contrarian", "market_maker", "event_binary"])
@@ -432,3 +432,33 @@ def test_the_llm_can_resize_any_strategy(strategy, monkeypatch):
 
     assert full > 0, f"{strategy} placed nothing to resize"
     assert half < full, f"the LLM's size cut did not reach {strategy}: {half} vs {full}"
+
+
+# A market maker quotes on any open market, so it is never in the quiet branch.
+@pytest.mark.parametrize("strategy", ["momentum", "contrarian", "event_binary"])
+def test_a_quiet_agent_says_what_it_is_waiting_for(strategy):
+    # "No actionable signal — conditions did not meet this strategy's entry
+    # criteria" is accurate and tells a visitor nothing. The live feed is the
+    # panel people actually read, so a hold has to explain itself in the same
+    # plain terms a trade does.
+    r = decide(request(strategy, technicals={}))
+    assert orders(r) == []
+    assert "waiting for" in r.reasoning.explanation.lower(), r.reasoning.explanation
+    assert "criteria" not in r.reasoning.explanation.lower()
+    assert "actionable" not in r.reasoning.thesis.lower()
+
+
+@pytest.mark.parametrize("strategy", ["momentum", "contrarian", "market_maker", "event_binary"])
+def test_no_agent_explains_itself_in_jargon(strategy):
+    # The live feed is the panel visitors read. "1.42 sigma", "book imbalance"
+    # and "inventory frac" are precise and unreadable; the numbers belong in the
+    # signals payload, which the UI renders separately.
+    r = decide(
+        request(
+            strategy,
+            technicals={"momentum": 0.06, "trend_strength": 0.02, "zscore": -2.4, "realized_vol": 0.3},
+        )
+    )
+    prose = f"{r.reasoning.thesis} {r.reasoning.explanation}".lower()
+    for jargon in ("sigma", "imbalance", "inventory frac", "noise band", "actionable", "criteria"):
+        assert jargon not in prose, f"{strategy} said {jargon!r}: {prose}"

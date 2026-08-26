@@ -14,10 +14,10 @@ import { Chart, type Series } from "../components/Chart";
 import { MetricTile } from "../components/MetricTile";
 import { TradeLog } from "../components/TradeLog";
 import { ReasoningFeed } from "../components/ReasoningFeed";
+import { TERMS, Tooltip } from "../components/Tooltip";
+import { identityFor } from "../lib/agents";
 import { Notice } from "./LiveArena";
 import { compactMoney, money, percent, shortDate, signColor } from "../lib/format";
-
-const SERIES_COLORS = ["var(--amber)", "var(--blue)", "var(--red)", "#9d8ec9", "#7fb5a3"];
 
 interface Props {
   id: string;
@@ -66,7 +66,7 @@ export function BacktestResult({ id, onBack }: Props) {
         width: 2,
       },
     ];
-    result.agents.forEach((agent, i) => {
+    result.agents.forEach((agent) => {
       // A halted agent's curve is real up to the halt and merely held flat
       // afterwards; the chart draws that part dashed.
       const haltedAt = agent.rejection_counts.some(([code]) => code === "max_drawdown")
@@ -75,7 +75,7 @@ export function BacktestResult({ id, onBack }: Props) {
       series.push({
         key: agent.agent_name,
         label: agent.agent_name,
-        color: SERIES_COLORS[i % SERIES_COLORS.length]!,
+        color: identityFor(agent.strategy).color,
         points: toPoints(agent),
         dashedFrom: haltedAt,
       });
@@ -88,10 +88,10 @@ export function BacktestResult({ id, onBack }: Props) {
     const toPoints = (agent: AgentResult) => agent.equity_curve.map((p) => ({ x: p.ts, y: -p.drawdown }));
     return [
       { key: "baseline-dd", label: "buy-and-hold", color: "var(--ink-dim)", points: toPoints(result.baseline) },
-      ...result.agents.map((agent, i) => ({
+      ...result.agents.map((agent) => ({
         key: `${agent.agent_name}-dd`,
         label: agent.agent_name,
-        color: SERIES_COLORS[i % SERIES_COLORS.length]!,
+        color: identityFor(agent.strategy).color,
         points: toPoints(agent),
       })),
     ];
@@ -141,6 +141,9 @@ export function BacktestResult({ id, onBack }: Props) {
         </div>
       </div>
 
+      {/* the verdict, before any numbers */}
+      <Verdict result={result} ranked={ranked} />
+
       {/* tiles */}
       <div
         style={{
@@ -156,31 +159,31 @@ export function BacktestResult({ id, onBack }: Props) {
           color={ranked[0] ? signColor(ranked[0].metrics.total_return) : undefined}
         />
         <MetricTile
-          label="buy & hold"
-          detail="baseline"
+          label="just holding"
+          detail="bought day one"
           value={percent(result.baseline.metrics.total_return, 1, true)}
           color={signColor(result.baseline.metrics.total_return)}
         />
         <MetricTile
-          label="beat baseline"
-          detail={`${beat.length} of ${result.agents.length}`}
+          label="beat holding"
+          detail={`of ${result.agents.length} agents`}
           value={String(beat.length)}
           color={beat.length > 0 ? "var(--green)" : "var(--red)"}
         />
         <MetricTile
-          label="total fills"
+          label="orders filled"
           detail="across agents"
           value={String(result.agents.reduce((n, a) => n + a.fills.length, 0))}
         />
         <MetricTile
-          label="agent vs agent"
-          detail="crossed fills"
+          label="traded each other"
+          detail="not the exchange"
           value={String(result.agents.reduce((n, a) => n + a.agent_vs_agent_fills, 0))}
           color="var(--amber)"
         />
         <MetricTile
-          label="halted"
-          detail="by the risk gate"
+          label="stopped early"
+          detail="hit a risk limit"
           value={String(result.agents.filter((a) => a.rejection_counts.some(([c]) => c === "max_drawdown")).length)}
           color="var(--red)"
           borderRight={false}
@@ -194,7 +197,7 @@ export function BacktestResult({ id, onBack }: Props) {
             <span className="serif" style={{ fontSize: 19 }}>
               Equity
             </span>
-            <span className="label">all through the same fill model</span>
+            <span className="label">the dotted line is where each started</span>
           </div>
           <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
             {equitySeries.map((s) => (
@@ -223,14 +226,14 @@ export function BacktestResult({ id, onBack }: Props) {
             <span className="serif" style={{ fontSize: 17 }}>
               Drawdown
             </span>
-            <span className="label">from the running peak</span>
+            <span className="label">how far below its best each fell</span>
           </div>
           <Chart series={drawdownSeries} height={158} yFormat={(v) => percent(v, 0)} includeY={0} />
 
           {focused && (
             <div style={{ marginTop: 20 }}>
               <div className="label" style={{ marginBottom: 11 }}>
-                {focused.agent_name} · trade quality
+                {focused.agent_name} · how its trades went
               </div>
               <Stat label="Win rate" value={percent(focused.metrics.win_rate, 1)} bar={focused.metrics.win_rate} />
               <Stat
@@ -272,7 +275,7 @@ export function BacktestResult({ id, onBack }: Props) {
             <span className="serif" style={{ fontSize: 17 }}>
               Results
             </span>
-            <span className="label">click a row to inspect that agent</span>
+            <span className="label">click an agent for its trades and reasoning</span>
           </div>
           <ResultsTable
             baseline={result.baseline}
@@ -280,8 +283,8 @@ export function BacktestResult({ id, onBack }: Props) {
             focus={focus}
             onFocus={setFocus}
             colorOf={(name) => {
-              const index = result.agents.findIndex((a) => a.agent_name === name);
-              return index < 0 ? "var(--ink-dim)" : SERIES_COLORS[index % SERIES_COLORS.length]!;
+              const agent = result.agents.find((a) => a.agent_name === name);
+              return agent ? identityFor(agent.strategy).color : "var(--ink-dim)";
             }}
           />
 
@@ -306,12 +309,65 @@ export function BacktestResult({ id, onBack }: Props) {
                   .reverse()
                   .filter((e) => e.actions.some((a) => a !== "hold") || e.rejections.length > 0)
                   .slice(0, 12)}
-                maxHeight={420}
               />
             </>
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The answer, in a sentence, before any table.
+ *
+ * A results page that opens with eight columns of statistics makes the reader
+ * do the work of finding the conclusion. The conclusion is usually short and
+ * usually the same: holding beat everything. Say it, then show the evidence.
+ */
+function Verdict({ result, ranked }: { result: Result; ranked: AgentResult[] }) {
+  const baseline = result.baseline.metrics.total_return;
+  const beat = result.agents.filter((a) => a.metrics.total_return > baseline);
+  const best = ranked[0];
+  const halted = result.agents.filter((a) => a.rejection_counts.some(([c]) => c === "max_drawdown"));
+
+  let headline: string;
+  let tone: string;
+  if (beat.length === 0) {
+    headline = `Nobody beat simply holding, which returned ${percent(baseline, 1, true)}.`;
+    tone = "var(--ink)";
+  } else if (beat.length === 1) {
+    headline = `${beat[0]!.agent_name} beat holding — ${percent(beat[0]!.metrics.total_return, 1, true)} against ${percent(baseline, 1, true)}.`;
+    tone = "var(--green)";
+  } else {
+    headline = `${beat.length} of ${result.agents.length} agents beat holding's ${percent(baseline, 1, true)}.`;
+    tone = "var(--green)";
+  }
+
+  const detail: string[] = [];
+  if (best && beat.length === 0) {
+    detail.push(`${best.agent_name} did best of the four at ${percent(best.metrics.total_return, 1, true)}`);
+  }
+  if (halted.length > 0) {
+    detail.push(
+      `${halted.map((a) => a.agent_name).join(" and ")} ${halted.length === 1 ? "was" : "were"} stopped early for losing too much`,
+    );
+  }
+  const crossed = result.agents.reduce((n, a) => n + a.agent_vs_agent_fills, 0);
+  if (crossed > 0) {
+    detail.push(`${crossed} ${crossed === 1 ? "trade" : "trades"} happened between the agents themselves`);
+  }
+
+  return (
+    <div style={{ padding: "24px 26px", borderBottom: "1px solid var(--rule)", background: "var(--ground-raised)" }}>
+      <p className="serif" style={{ fontSize: 22, lineHeight: 1.3, margin: 0, color: tone, maxWidth: "34ch" }}>
+        {headline}
+      </p>
+      {detail.length > 0 && (
+        <p style={{ fontSize: 13, color: "var(--ink-dim)", marginTop: 10, lineHeight: 1.6, maxWidth: "70ch" }}>
+          {detail.join(". ")}.
+        </p>
+      )}
     </div>
   );
 }
@@ -375,9 +431,17 @@ function ResultsTable({
     <div>
       <div style={{ display: "grid", gridTemplateColumns: TABLE_COLUMNS, paddingBottom: 9, borderBottom: "1px solid var(--rule)" }}>
         <div className="label">strategy</div>
-        {["return", "cagr", "max dd", "sharpe", "sortino", "trades", "win%"].map((h) => (
+        {[
+          ["return", TERMS.return],
+          ["per year", TERMS.cagr],
+          ["worst dip", TERMS.maxDrawdown],
+          ["sharpe", TERMS.sharpe],
+          ["sortino", TERMS.sortino],
+          ["trades", TERMS.trades],
+          ["win%", TERMS.winRate],
+        ].map(([h, term]) => (
           <div key={h} className="label" style={{ textAlign: "right" }}>
-            {h}
+            <Tooltip term={term!} below>{h}</Tooltip>
           </div>
         ))}
       </div>

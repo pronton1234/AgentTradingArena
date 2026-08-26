@@ -92,10 +92,10 @@ def form_thesis(state: AgentState) -> AgentState:
                 "qty": cap_exit_qty(state, symbol, abs(position)),
                 "order_type": "market",
             },
-            "thesis": f"{symbol} momentum faded to {momentum:+.2%}",
+            "thesis": f"{symbol} has stopped climbing",
             "explanation": (
-                "The trend that justified this position has turned. Closing rather "
-                "than hoping it resumes."
+                "The rise that justified this position has turned. Selling out rather than "
+                "hoping it resumes."
             ),
             "confidence": 0.6,
         }
@@ -107,8 +107,8 @@ def form_thesis(state: AgentState) -> AgentState:
                 "qty": cap_exit_qty(state, symbol, abs(position)),
                 "order_type": "market",
             },
-            "thesis": f"{symbol} downtrend has stalled at {momentum:+.2%}",
-            "explanation": "Covering the short; the move that justified it is over.",
+            "thesis": f"{symbol} has stopped falling",
+            "explanation": "Buying back the short; the slide that justified it is over.",
             "confidence": 0.6,
         }
 
@@ -124,10 +124,10 @@ def form_thesis(state: AgentState) -> AgentState:
                 "qty": size_within_limits(state, symbol, 0.30 * overbought),
                 "order_type": "market",
             },
-            "thesis": f"{symbol} is trending up {momentum:+.2%}",
+            "thesis": f"{symbol} is climbing — up {momentum:+.1%} lately",
             "explanation": (
-                f"Momentum of {momentum:+.2%} with the fast average above the slow. "
-                "Taking the long side and riding it until the trend breaks."
+                f"Up {momentum:+.1%} over the recent window and the short-term average has "
+                "crossed above the long-term one. Buying into that and holding until it turns."
             ),
             "confidence": 0.5 + min(0.3, abs(momentum) * 5),
         }
@@ -142,10 +142,10 @@ def form_thesis(state: AgentState) -> AgentState:
                 "qty": size_within_limits(state, symbol, 0.25 * oversold),
                 "order_type": "market",
             },
-            "thesis": f"{symbol} is trending down {momentum:+.2%}",
+            "thesis": f"{symbol} is falling — down {abs(momentum):.1%} lately",
             "explanation": (
-                f"Momentum of {momentum:+.2%} with the averages rolling over. "
-                "Taking the short side."
+                f"Down {abs(momentum):.1%} over the recent window with both averages turning "
+                "over. Betting it keeps falling."
             ),
             "confidence": 0.5 + min(0.3, abs(momentum) * 5),
         }
@@ -157,10 +157,10 @@ def form_thesis(state: AgentState) -> AgentState:
         return {
             **state,
             "proposal": {"action": "hold", "qty": 0.0},
-            "thesis": f"riding {symbol} at {momentum:+.2%}",
+            "thesis": f"already holding {symbol} while it runs",
             "explanation": (
-                "Already positioned in the direction of the trend; adding here "
-                "would only raise the average entry."
+                "Positioned the right way already. Buying more here would just raise the "
+                "average price paid."
             ),
             "confidence": 0.45,
         }
@@ -168,8 +168,8 @@ def form_thesis(state: AgentState) -> AgentState:
     return {
         **state,
         "proposal": {"action": "hold", "qty": 0.0},
-        "thesis": f"{symbol} has no clear trend ({momentum:+.2%})",
-        "explanation": "Momentum is inside the noise band; waiting for a real move.",
+        "thesis": f"{symbol} is drifting, not trending",
+        "explanation": "The recent move is small enough to be noise. Waiting for a real one.",
         "confidence": 0.2,
     }
 

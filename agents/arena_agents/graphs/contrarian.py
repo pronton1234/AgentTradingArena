@@ -131,10 +131,10 @@ def check_exit(state: AgentState) -> AgentState:
                 "qty": cap_exit_qty(state, symbol, abs(position)),
                 "order_type": "market",
             },
-            "thesis": f"{symbol} has reverted to {z:+.2f} sigma",
+            "thesis": f"{symbol} has come back to normal",
             "explanation": (
-                "The dislocation I faded has closed. Taking the reversion profit "
-                "rather than waiting for a perfect mean touch."
+                "The gap I was betting against has closed. Taking the profit rather than "
+                "waiting for a perfect finish."
             ),
             "confidence": 0.7,
         }
@@ -152,10 +152,10 @@ def check_exit(state: AgentState) -> AgentState:
                 "qty": cap_exit_qty(state, symbol, abs(position)),
                 "order_type": "market",
             },
-            "thesis": f"{symbol} kept going to {z:+.2f} sigma",
+            "thesis": f"{symbol} kept going the wrong way",
             "explanation": (
-                "The move extended well past where I faded it. This is a repricing, "
-                "not a dislocation — cutting rather than averaging down."
+                "It moved well past where I bet against it. That is a genuine repricing, not "
+                "an overreaction — cutting the loss rather than doubling down."
             ),
             "confidence": 0.5,
             "note": f"{symbol}: faded {z:+.2f} sigma and it extended. Widen the entry threshold.",
@@ -164,8 +164,8 @@ def check_exit(state: AgentState) -> AgentState:
     return {
         **state,
         "proposal": {"action": "hold", "qty": 0.0},
-        "thesis": f"{symbol} still {z:+.2f} sigma from the mean",
-        "explanation": "Holding the fade; the reversion has not happened yet.",
+        "thesis": f"still waiting for {symbol} to come back",
+        "explanation": "Holding the bet; the bounce has not happened yet.",
         "confidence": 0.4,
     }
 
@@ -206,11 +206,16 @@ def size_conviction(state: AgentState) -> AgentState:
             "qty": size_within_limits(state, symbol, fraction),
             "order_type": "market",
         },
-        "thesis": f"{symbol} is {abs(z):.2f} sigma {direction} its mean",
+        "thesis": (
+            f"{symbol} looks unusually "
+            + ("cheap" if z < 0 else "expensive")
+            + " right now"
+        ),
         "explanation": (
-            f"Stretched {abs(z):.2f} standard deviations {direction} the 20-bar mean. "
-            f"Fading it at {conviction:.0%} conviction"
-            + (f", trimmed for {failures} recent failed fades." if failures else ".")
+            f"It has moved {abs(z):.1f} standard deviations {direction} its recent average — "
+            f"far enough to be worth betting on a bounce back. Sizing at {conviction:.0%} of "
+            "the usual"
+            + (f", trimmed because the last {failures} bets like this went wrong." if failures else ".")
         ),
         "confidence": min(0.85, 0.4 + conviction * 0.4),
     }

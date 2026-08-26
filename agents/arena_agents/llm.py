@@ -68,11 +68,20 @@ class Verdict(BaseModel):
             "1.5 is the most you may add."
         ),
     )
-    thesis: str = Field(description="One sentence: what you believe about this market now.")
+    thesis: str = Field(
+        description=(
+            "One short sentence in plain English: what you think is happening in "
+            "this market right now. Written for a reader who has never traded."
+        )
+    )
     explanation: str = Field(
         description=(
-            "At most two sentences, under 300 characters. This is rendered in a "
-            "live feed beside the other agents; be specific and be brief."
+            "Two sentences at most, under 260 characters, in plain English a "
+            "curious non-trader can follow. Say what you saw and what you did "
+            "about it. No jargon: not 'adverse selection', 'regime', 'bps', "
+            "'sigma', 'alpha' or 'liquidity provision' — say 'I would only get "
+            "filled when the price is about to move against me', 'the gap is "
+            "too small to cover costs', and so on."
         )
     )
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -132,7 +141,13 @@ and market impact on every fill.
 
 You are on a clock: the market advances whether or not you answer, and a slow \
 decision is a missed one. Look up at most one or two things that would actually \
-change your mind, then give your verdict. Keep the explanation to two sentences."""
+change your mind, then give your verdict.
+
+Your thesis and explanation are shown live on a public dashboard to people who \
+have never traded. Write them the way you would explain the decision to a smart \
+friend over coffee: short, concrete, no trading jargon. Say "the gap between the \
+buy and sell price is too small to be worth it", not "the spread is below \
+transaction costs"."""
 
 PERSONALITIES = {
     "momentum": (

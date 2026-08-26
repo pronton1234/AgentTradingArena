@@ -92,6 +92,10 @@ export const api = {
   backtestResult: (id: string) =>
     get<BacktestResult>(`/api/backtests/${encodeURIComponent(id)}/result`),
   submitBacktest: (body: unknown) => post<Session>("/api/backtests", body),
+  sessionEquity: (sessionId: string, agentId: number) =>
+    get<{ ts: number; equity: number }[] | null>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/equity?agent=${agentId}`,
+    ).then(list),
 };
 
 /**

@@ -67,3 +67,21 @@ def test_every_strategy_has_a_default_model_and_they_differ():
     for strategy in ("momentum", "contrarian", "market_maker", "event_binary"):
         assert strategy in models, f"{strategy} has no default model"
     assert len(set(models.values())) > 1, "all agents would run the same model"
+
+
+def test_the_prompt_asks_for_plain_language():
+    # The thesis and explanation are rendered live to visitors who have never
+    # traded. A model left to its own register writes "adverse selection risk
+    # outweighs quoting profit", which is correct and unreadable.
+    from arena_agents.llm import SYSTEM_TEMPLATE, Verdict
+
+    prompt = SYSTEM_TEMPLATE.lower()
+    assert "never traded" in prompt or "jargon" in prompt
+
+    fields = Verdict.model_fields
+    for name in ("thesis", "explanation"):
+        description = (fields[name].description or "").lower()
+        assert "plain english" in description, f"{name} does not ask for plain English"
+
+    # And the explanation is capped so it fits a feed card.
+    assert "260" in (fields["explanation"].description or "")

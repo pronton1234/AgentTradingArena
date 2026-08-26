@@ -291,14 +291,24 @@ def _describe(signals: dict[str, Any]) -> str:
 
 
 def explain(state: AgentState) -> AgentState:
-    """Fill in anything the strategy did not set, so the feed is never blank."""
+    """Fill in anything the strategy did not set, so the feed is never blank.
+
+    Written for someone reading the live feed, not for a log. "No actionable
+    signal — conditions did not meet this strategy's entry criteria" is accurate
+    and tells a visitor nothing; saying what the agent is waiting for does.
+    """
     if not state.get("thesis"):
-        state = {**state, "thesis": "no actionable signal"}
+        symbol = state.get("symbol") or "these markets"
+        state = {**state, "thesis": f"nothing worth trading in {symbol} right now"}
     if not state.get("explanation"):
-        state = {
-            **state,
-            "explanation": "Conditions did not meet this strategy's entry criteria.",
-        }
+        strategy = state["request"].strategy
+        waiting = {
+            "momentum": "Waiting for a move big enough to be a trend rather than noise.",
+            "contrarian": "Waiting for a price stretched far enough from its average to be worth fading.",
+            "market_maker": "Waiting for a spread wide enough to be worth quoting into.",
+            "event_binary": "Waiting for the odds to look clearly wrong.",
+        }.get(strategy, "Waiting for conditions this strategy trades on.")
+        state = {**state, "explanation": waiting}
     if not state.get("decided_by"):
         state = {**state, "decided_by": f"{state['request'].strategy}:deterministic"}
     return state

@@ -161,10 +161,18 @@ def compute_quotes(state: AgentState) -> AgentState:
         **state,
         "quotes": quotes,
         "proposal": {"action": "quote", "qty": size},
-        "thesis": f"quoting {symbol} {bid:.4f} / {ask:.4f}",
+        "thesis": f"offering to buy {symbol} at {bid:,.2f} and sell at {ask:,.2f}",
         "explanation": (
-            f"Two-sided at {edge:.2%} edge, skewed {'short' if skew < 0 else 'long'} "
-            f"for {inventory_frac:+.1%} inventory and {imbalance:+.2f} book imbalance."
+            f"Making {edge:.2%} on each round trip if both sides fill. "
+            + (
+                "Holding nothing, so both prices sit evenly around the market."
+                if abs(inventory_frac) < 0.02
+                else (
+                    f"Already {'long' if inventory_frac > 0 else 'short'} "
+                    f"{abs(inventory_frac):.0%} of the account, so both prices are shaded "
+                    f"{'down' if inventory_frac > 0 else 'up'} to work back toward flat."
+                )
+            )
         ),
         "confidence": 0.55,
     }
@@ -188,11 +196,11 @@ def flatten_inventory(state: AgentState) -> AgentState:
             "qty": qty,
             "order_type": "market",
         },
-        "thesis": f"{symbol} inventory at {inventory_frac:+.1%}, unwinding",
+        "thesis": f"holding too much {symbol}, selling half of it back",
         "explanation": (
-            "Inventory has drifted past my limit, so I am flattening half of it "
-            "rather than quoting. Being a market maker means being flat, not being "
-            "right about direction."
+            f"Ended up {abs(inventory_frac):.0%} of the account in one position, which is more "
+            "than this strategy is meant to carry. Selling half rather than quoting again: "
+            "the job is to stay flat, not to be right about direction."
         ),
         "confidence": 0.65,
         "note": f"{symbol}: inventory reached {inventory_frac:+.1%}; widen quotes sooner.",

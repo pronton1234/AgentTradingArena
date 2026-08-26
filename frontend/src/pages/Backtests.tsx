@@ -1,11 +1,57 @@
-/** Submit a backtest and watch the queue. */
+/**
+ * Run a backtest, and see what has been run.
+ *
+ * The old version was a form: pick symbols, pick agents, pick an interval, type
+ * a date. That is the right shape once you know what you are doing and a wall
+ * when you do not. Now the common runs are one click each, and the form is
+ * still there for anyone who wants it.
+ */
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { Instrument, Session } from "../api/types";
+import { identityFor, STRATEGIES } from "../lib/agents";
 import { relativeTime } from "../lib/format";
 
-const STRATEGIES = ["momentum", "contrarian", "market_maker", "event_binary"] as const;
+interface Preset {
+  id: string;
+  title: string;
+  blurb: string;
+  symbols: string[];
+  from: string;
+  interval: string;
+}
+
+/**
+ * Three runs worth doing first. Each answers a different question, which is why
+ * there are three rather than one.
+ */
+const PRESETS: Preset[] = [
+  {
+    id: "crypto",
+    title: "Crypto, three years",
+    blurb: "Bitcoin and Ethereum through the 2023–2026 run. The market that went up the most.",
+    symbols: ["BTC-USD", "ETH-USD"],
+    from: "2023-01-01",
+    interval: "1d",
+  },
+  {
+    id: "stocks",
+    title: "Stocks, three years",
+    blurb: "Apple, Nvidia and the S&P. Slower, and closed overnight and at weekends.",
+    symbols: ["AAPL", "NVDA", "SPY"],
+    from: "2023-01-01",
+    interval: "1d",
+  },
+  {
+    id: "mixed",
+    title: "Both at once",
+    blurb: "Crypto and stocks together, so agents choose between markets that behave differently.",
+    symbols: ["BTC-USD", "ETH-USD", "AAPL", "SPY"],
+    from: "2023-01-01",
+    interval: "1d",
+  },
+];
 
 interface Props {
   onOpen: (id: string) => void;
@@ -14,12 +60,12 @@ interface Props {
 export function Backtests({ onOpen }: Props) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [instruments, setInstruments] = useState<Instrument[]>([]);
+  const [running, setRunning] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [custom, setCustom] = useState(false);
   const [symbols, setSymbols] = useState<string[]>(["BTC-USD", "ETH-USD"]);
   const [strategies, setStrategies] = useState<string[]>(["momentum", "contrarian", "market_maker"]);
   const [from, setFrom] = useState("2023-01-01");
-  const [interval, setInterval_] = useState("1d");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
     api.backtests(25).then(setSessions).catch((e) => setError(String(e.message ?? e)));
@@ -28,128 +74,170 @@ export function Backtests({ onOpen }: Props) {
   useEffect(() => {
     refresh();
     api.instruments().then(setInstruments).catch(() => {});
-    // Poll while anything is in flight so progress advances without a reload.
     const id = window.setInterval(refresh, 2500);
     return () => window.clearInterval(id);
   }, [refresh]);
 
-  const toggle = (list: string[], value: string, set: (next: string[]) => void) => {
-    set(list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
-  };
-
-  const submit = async () => {
+  const submit = async (body: {
+    symbols: string[];
+    from: string;
+    interval: string;
+    agents: string[];
+  }, key: string) => {
     setError(null);
-    setSubmitting(true);
+    setRunning(key);
     try {
       const session = await api.submitBacktest({
-        symbols,
-        interval,
-        from,
+        symbols: body.symbols,
+        interval: body.interval,
+        from: body.from,
         starting_cash: 100_000,
         warmup_bars: 40,
         llm_every_n: 0,
-        agents: strategies.map((s) => ({ name: s, strategy: s })),
+        agents: body.agents.map((s) => ({ name: s, strategy: s })),
       });
       setSessions((prev) => [session, ...prev]);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setSubmitting(false);
+      setRunning(null);
     }
   };
 
+  const toggle = (list: string[], value: string, set: (next: string[]) => void) =>
+    set(list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
+
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "380px minmax(0, 1fr)", flexGrow: 1, minHeight: 0 }}>
-      {/* submit */}
-      <div style={{ padding: "22px 24px", borderRight: "1px solid var(--rule)", overflowY: "auto" }}>
-        <div className="serif" style={{ fontSize: 19, marginBottom: 4 }}>
-          New backtest
-        </div>
-        <div style={{ fontSize: 12, color: "var(--ink-dim)", lineHeight: 1.55, marginBottom: 20 }}>
-          Replays real historical bars through the same engine the live arena uses, with the same fill
-          model. Buy-and-hold runs alongside on identical fills.
-        </div>
+    <div style={{ overflowY: "auto", flexGrow: 1 }}>
+      <div style={{ padding: "26px 26px 0", maxWidth: 1120 }}>
+        <h2 className="serif" style={{ fontSize: 26, margin: 0 }}>
+          Replay the agents against history
+        </h2>
+        <p style={{ fontSize: 13.5, color: "var(--ink-dim)", lineHeight: 1.6, marginTop: 10, maxWidth: "62ch" }}>
+          The same agents, the same engine, the same costs — run over years of real prices in a few
+          seconds. Buy-and-hold runs alongside as the bar to clear.
+        </p>
+      </div>
 
-        <Field label="instruments">
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {instruments.map((inst) => (
-              <Chip
-                key={inst.symbol}
-                active={symbols.includes(inst.symbol)}
-                onClick={() => toggle(symbols, inst.symbol, setSymbols)}
-              >
-                {inst.symbol}
-              </Chip>
-            ))}
-          </div>
-        </Field>
-
-        <Field label="agents">
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {STRATEGIES.map((s) => (
-              <Chip key={s} active={strategies.includes(s)} onClick={() => toggle(strategies, s, setStrategies)}>
-                {s}
-              </Chip>
-            ))}
-          </div>
-        </Field>
-
-        <Field label="interval">
-          <div style={{ display: "flex", gap: 6 }}>
-            {["1d", "1h"].map((i) => (
-              <Chip key={i} active={interval === i} onClick={() => setInterval_(i)}>
-                {i}
-              </Chip>
-            ))}
-          </div>
-        </Field>
-
-        <Field label="from">
-          <input
-            value={from}
-            onChange={(e) => setFrom(e.target.value)}
-            placeholder="2023-01-01"
-            className="num"
+      {/* presets */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(270px, 100%), 1fr))",
+          gap: 1,
+          background: "var(--rule-soft)",
+          margin: "24px 26px 0",
+          border: "1px solid var(--rule-soft)",
+        }}
+      >
+        {PRESETS.map((preset) => (
+          <button
+            key={preset.id}
+            onClick={() => submit({ ...preset, agents: ["momentum", "contrarian", "market_maker"] }, preset.id)}
+            disabled={running !== null}
             style={{
-              width: "100%",
-              background: "var(--ground-inset)",
-              border: "1px solid var(--rule)",
-              color: "var(--ink)",
-              padding: "8px 10px",
-              fontSize: 13,
+              textAlign: "left",
+              padding: "18px 20px",
+              background: "var(--ground)",
+              cursor: running ? "wait" : "pointer",
+              minHeight: 128,
+              display: "flex",
+              flexDirection: "column",
+              gap: 7,
             }}
-          />
-        </Field>
+          >
+            <span style={{ fontSize: 14.5, fontWeight: 600 }}>{preset.title}</span>
+            <span style={{ fontSize: 12, color: "var(--ink-dim)", lineHeight: 1.5, flexGrow: 1 }}>
+              {preset.blurb}
+            </span>
+            <span
+              className="label"
+              style={{ color: running === preset.id ? "var(--ink-dim)" : "var(--amber)" }}
+            >
+              {running === preset.id ? "starting…" : "run it →"}
+            </span>
+          </button>
+        ))}
+      </div>
 
-        <button
-          onClick={submit}
-          disabled={submitting || symbols.length === 0 || strategies.length === 0}
-          style={{
-            width: "100%",
-            marginTop: 8,
-            padding: "11px 0",
-            background: symbols.length && strategies.length ? "var(--amber)" : "var(--rule)",
-            color: symbols.length && strategies.length ? "var(--ground)" : "var(--ink-faint)",
-            fontWeight: 600,
-            fontSize: 12,
-            letterSpacing: "0.08em",
-            textTransform: "uppercase",
-            cursor: submitting ? "wait" : "pointer",
-          }}
-        >
-          {submitting ? "queueing…" : "run backtest"}
+      {/* custom */}
+      <div style={{ padding: "16px 26px 0" }}>
+        <button onClick={() => setCustom((v) => !v)} className="label" style={{ color: "var(--ink-dim)" }}>
+          {custom ? "− hide" : "+ choose markets and agents yourself"}
         </button>
+
+        {custom && (
+          <div style={{ marginTop: 16, display: "flex", flexWrap: "wrap", gap: 28, alignItems: "flex-end" }}>
+            <Field label="markets">
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {instruments.map((inst) => (
+                  <Chip
+                    key={inst.symbol}
+                    active={symbols.includes(inst.symbol)}
+                    onClick={() => toggle(symbols, inst.symbol, setSymbols)}
+                  >
+                    {inst.symbol}
+                  </Chip>
+                ))}
+              </div>
+            </Field>
+
+            <Field label="agents">
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {STRATEGIES.map((s) => (
+                  <Chip key={s} active={strategies.includes(s)} onClick={() => toggle(strategies, s, setStrategies)}>
+                    <span style={{ color: strategies.includes(s) ? identityFor(s).color : undefined }}>
+                      {s.replace("_", " ")}
+                    </span>
+                  </Chip>
+                ))}
+              </div>
+            </Field>
+
+            <Field label="starting from">
+              <input
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+                className="num"
+                style={{
+                  background: "var(--ground-inset)",
+                  border: "1px solid var(--rule)",
+                  color: "var(--ink)",
+                  padding: "7px 10px",
+                  fontSize: 13,
+                  width: 130,
+                }}
+              />
+            </Field>
+
+            <button
+              onClick={() => submit({ symbols, from, interval: "1d", agents: strategies }, "custom")}
+              disabled={running !== null || symbols.length === 0 || strategies.length === 0}
+              style={{
+                padding: "9px 20px",
+                background: symbols.length && strategies.length ? "var(--amber)" : "var(--rule)",
+                color: symbols.length && strategies.length ? "var(--ground)" : "var(--ink-faint)",
+                fontWeight: 600,
+                fontSize: 11.5,
+                letterSpacing: "0.08em",
+                textTransform: "uppercase",
+              }}
+            >
+              {running === "custom" ? "starting…" : "run"}
+            </button>
+          </div>
+        )}
 
         {error && (
           <div
             style={{
-              marginTop: 14,
+              marginTop: 16,
               padding: "10px 12px",
               background: "var(--red-wash)",
               borderLeft: "2px solid var(--red)",
-              fontSize: 12,
+              fontSize: 12.5,
               color: "var(--ink-muted)",
-              lineHeight: 1.5,
+              maxWidth: "70ch",
             }}
           >
             {error}
@@ -158,96 +246,95 @@ export function Backtests({ onOpen }: Props) {
       </div>
 
       {/* history */}
-      <div style={{ padding: "22px 26px", overflowY: "auto" }}>
-        <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 16 }}>
+      <div style={{ padding: "34px 26px 40px" }}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 14 }}>
           <span className="serif" style={{ fontSize: 19 }}>
-            Runs
+            Finished runs
           </span>
           <span className="label">newest first</span>
         </div>
 
         {sessions.length === 0 ? (
-          <div style={{ color: "var(--ink-faint)", fontSize: 12 }}>nothing has been run yet</div>
+          <div style={{ color: "var(--ink-dim)", fontSize: 12.5 }}>
+            Nothing yet — pick one above and it will appear here in a few seconds.
+          </div>
         ) : (
-          sessions.map((session) => (
-            <button
-              key={session.id}
-              onClick={() => session.status === "done" && onOpen(session.id)}
-              style={{
-                display: "grid",
-                gridTemplateColumns: "minmax(0, 1fr) 180px 130px 110px",
-                alignItems: "center",
-                width: "100%",
-                textAlign: "left",
-                padding: "13px 0",
-                borderBottom: "1px solid var(--rule-soft)",
-                cursor: session.status === "done" ? "pointer" : "default",
-              }}
-            >
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>{session.symbols.join(" · ") || "—"}</div>
-                <div className="num" style={{ fontSize: 10, color: "var(--ink-faint)", marginTop: 3 }}>
-                  {session.id}
-                </div>
-              </div>
-
-              <div>
-                {session.status === "running" ? (
-                  <div>
-                    <div style={{ height: 3, background: "var(--rule)" }}>
-                      <div
-                        style={{
-                          width: `${Math.round(session.progress * 100)}%`,
-                          height: 3,
-                          background: "var(--amber)",
-                          transition: "width 400ms linear",
-                        }}
-                      />
-                    </div>
-                    <div className="num" style={{ fontSize: 10, color: "var(--ink-dim)", marginTop: 5 }}>
-                      {Math.round(session.progress * 100)}% replayed
-                    </div>
+          sessions.map((session) => {
+            const done = session.status === "done";
+            return (
+              <button
+                key={session.id}
+                onClick={() => done && onOpen(session.id)}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "minmax(0, 1fr) 200px 120px 90px",
+                  alignItems: "center",
+                  gap: 14,
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "14px 0",
+                  borderBottom: "1px solid var(--rule-soft)",
+                  cursor: done ? "pointer" : "default",
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>{session.symbols.join(" · ") || "—"}</div>
+                  <div className="num" style={{ fontSize: 10, color: "var(--ink-faint)", marginTop: 3 }}>
+                    ${session.starting_cash.toLocaleString("en-US")} each
                   </div>
-                ) : (
-                  <span
-                    style={{
-                      fontSize: 9,
-                      letterSpacing: "0.1em",
-                      padding: "3px 7px",
-                      color: statusColor(session.status),
-                      border: `1px solid ${statusBorder(session.status)}`,
-                    }}
-                  >
-                    {session.status.toUpperCase()}
-                  </span>
-                )}
-              </div>
+                </div>
 
-              <div className="num" style={{ fontSize: 11, color: "var(--ink-dim)" }}>
-                {relativeTime(new Date(session.created_at).getTime() * 1_000_000)}
-              </div>
+                <div>
+                  {session.status === "running" ? (
+                    <>
+                      <div style={{ height: 3, background: "var(--rule)" }}>
+                        <div
+                          style={{
+                            width: `${Math.round(session.progress * 100)}%`,
+                            height: 3,
+                            background: "var(--amber)",
+                            transition: "width 400ms linear",
+                          }}
+                        />
+                      </div>
+                      <div className="num" style={{ fontSize: 10, color: "var(--ink-dim)", marginTop: 5 }}>
+                        replaying · {Math.round(session.progress * 100)}%
+                      </div>
+                    </>
+                  ) : (
+                    <span
+                      style={{
+                        fontSize: 9,
+                        letterSpacing: "0.1em",
+                        padding: "3px 7px",
+                        color: done ? "var(--green)" : session.status === "failed" ? "var(--red)" : "var(--ink-dim)",
+                        border: `1px solid ${done ? "#2d4f3f" : session.status === "failed" ? "#55302a" : "var(--rule)"}`,
+                      }}
+                    >
+                      {done ? "READY" : session.status.toUpperCase()}
+                    </span>
+                  )}
+                </div>
 
-              <div style={{ textAlign: "right", fontSize: 11, color: "var(--amber)" }}>
-                {session.status === "done" ? "open →" : session.error ? "failed" : ""}
-              </div>
-            </button>
-          ))
+                <div className="num" style={{ fontSize: 11, color: "var(--ink-dim)" }}>
+                  {relativeTime(new Date(session.created_at).getTime() * 1_000_000)}
+                </div>
+
+                <div style={{ textAlign: "right", fontSize: 12, color: done ? "var(--amber)" : "var(--ink-faint)" }}>
+                  {done ? "see results →" : session.error ? "failed" : ""}
+                </div>
+              </button>
+            );
+          })
         )}
       </div>
     </div>
   );
 }
 
-function statusColor(status: string): string {
-  return status === "done" ? "var(--green)" : status === "failed" ? "var(--red)" : "var(--ink-dim)";
-}
-function statusBorder(status: string): string {
-  return status === "done" ? "#2d4f3f" : status === "failed" ? "#55302a" : "var(--rule)";
-}
-
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div style={{ marginBottom: 18 }}>
+    <div>
       <div className="label" style={{ marginBottom: 8 }}>
         {label}
       </div>
@@ -256,15 +343,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-function Chip({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
+function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
       onClick={onClick}
