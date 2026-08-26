@@ -43,7 +43,14 @@ DEFAULT_MODELS = {
     "event_binary": "claude-opus-5",
 }
 
-MAX_TOOL_ITERATIONS = 4
+# How many tool-use rounds the model gets before it must answer.
+#
+# Two, not four. Measured on a live arena: four rounds took 55 seconds, which is
+# longer than the 30-second tick — the orchestrator cancels the call, the agent
+# forfeits its turn, and the LLM layer is decorative. Almost all of the value is
+# in the first round or two anyway (check the position, check the limits); past
+# that the model is re-reading what it already has.
+MAX_TOOL_ITERATIONS = 2
 
 
 class Verdict(BaseModel):
@@ -63,7 +70,10 @@ class Verdict(BaseModel):
     )
     thesis: str = Field(description="One sentence: what you believe about this market now.")
     explanation: str = Field(
-        description="Two or three sentences of reasoning a human can follow."
+        description=(
+            "At most two sentences, under 300 characters. This is rendered in a "
+            "live feed beside the other agents; be specific and be brief."
+        )
     )
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     note: str = Field(
@@ -77,18 +87,26 @@ def available() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY"))
 
 
-def get_model(name: str, temperature: float = 0.3):
+def get_model(name: str):
     """Build a chat model, or return None if the LLM layer is unavailable.
 
     Returning None rather than raising is intentional: no API key is a normal
     configuration for this project, not an error. Everything still runs.
+
+    No `temperature`. The current Claude models reject it — the API answers
+    `400: temperature is deprecated for this model` — and because every LLM
+    failure here falls back to the deterministic decision, that 400 is invisible
+    from the outside: the arena runs, the agents trade, and `used_llm` is
+    quietly false forever. Diversity between agents comes from their graph
+    shapes and their models, which is where it belongs; a sampling knob was
+    never doing the work.
     """
     if not available():
         return None
     try:
         from langchain_anthropic import ChatAnthropic
 
-        return ChatAnthropic(model=name, temperature=temperature, max_tokens=1024)
+        return ChatAnthropic(model=name, max_tokens=2048)
     except Exception as exc:  # pragma: no cover - depends on the environment
         log.warning("LLM unavailable (%s); falling back to deterministic decisions", exc)
         return None
@@ -112,7 +130,9 @@ wastes your turn; check them with get_risk_limits if unsure.
 - Prefer 'hold' to a marginal trade. Costs are real: you pay the spread, a fee, \
 and market impact on every fill.
 
-Use the tools to look at anything you need. Then return your verdict."""
+You are on a clock: the market advances whether or not you answer, and a slow \
+decision is a missed one. Look up at most one or two things that would actually \
+change your mind, then give your verdict. Keep the explanation to two sentences."""
 
 PERSONALITIES = {
     "momentum": (
@@ -143,14 +163,13 @@ def consult(
     strategy: str,
     proposal: dict[str, Any],
     tools: list,
-    temperature: float = 0.3,
 ) -> Verdict | None:
     """Run a short tool-using loop and return the model's verdict.
 
     Returns None on any failure, which the caller treats as "keep the
     deterministic proposal".
     """
-    model = get_model(model_name, temperature)
+    model = get_model(model_name)
     if model is None:
         return None
 

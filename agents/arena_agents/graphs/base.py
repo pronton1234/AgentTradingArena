@@ -159,21 +159,32 @@ def consult_llm(state: AgentState) -> AgentState:
         strategy=strategy,
         proposal=proposal,
         tools=make_tools(state["ctx"]),
-        temperature=float(request.config.get("temperature", 0.3)),
     )
     if verdict is None:
         return state
 
     proposal_out = dict(state.get("proposal", {}))
+    # Two-sided strategies express themselves as a list of quotes rather than a
+    # single proposal, and decide_action prefers that list. So a verdict has to
+    # reach *both* or the review layer silently cannot veto a market maker —
+    # which is exactly what happened: the model said "skip quotes, the spread is
+    # below costs" and the quotes went out anyway.
+    quotes_out = [dict(q) for q in (state.get("quotes") or [])]
+
     if verdict.action == "hold":
         proposal_out["action"] = "hold"
         proposal_out["qty"] = 0.0
+        quotes_out = []
     else:
         proposal_out["action"] = verdict.action
         proposal_out["qty"] = proposal_out.get("qty", 0.0) * verdict.size_multiplier
+        for q in quotes_out:
+            q["qty"] = float(q.get("qty", 0.0)) * verdict.size_multiplier
+        quotes_out = [q for q in quotes_out if q["qty"] > 0]
 
     return {
         **state,
+        "quotes": quotes_out,
         "proposal": proposal_out,
         "thesis": verdict.thesis or state.get("thesis", ""),
         "explanation": verdict.explanation or state.get("explanation", ""),

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -135,10 +136,27 @@ func NewHub(log *slog.Logger, allowedOrigins []string) *Hub {
 					// Non-browser clients (curl, a test) send no Origin.
 					return true
 				}
-				return wildcard || allowed[origin]
+				if wildcard || allowed[origin] {
+					return true
+				}
+				// Same-origin is always allowed. The platform serves the
+				// dashboard itself in production, so the page's origin is this
+				// server — and requiring that to be listed in the CORS
+				// allowlist as well is a configuration trap: the site loads,
+				// the REST calls work, and only the socket silently fails.
+				return sameOrigin(origin, r.Host)
 			},
 		},
 	}
+}
+
+// sameOrigin reports whether an Origin header refers to this server.
+func sameOrigin(origin, host string) bool {
+	parsed, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	return parsed.Host == host
 }
 
 func (h *Hub) Clients() int {

@@ -714,8 +714,19 @@ func (a *Arena) Leaderboard() []model.LeaderboardRow {
 	snap := a.lastSnap
 	competitors := append([]*Competitor(nil), a.competitors...)
 	a.mu.RUnlock()
+
+	// Before the first tick there is no engine snapshot yet. Show the field at
+	// its starting capital rather than an empty board: at a 30-second tick an
+	// empty leaderboard reads as "this is broken" for the first half-minute.
 	if snap == nil {
-		return []model.LeaderboardRow{}
+		rows := make([]model.LeaderboardRow, 0, len(competitors))
+		for i, c := range competitors {
+			rows = append(rows, model.LeaderboardRow{
+				AgentID: c.ID, AgentName: c.Name, Strategy: c.Strategy,
+				Equity: a.opts.StartingCash, Status: model.StatusActive, Rank: i + 1,
+			})
+		}
+		return rows
 	}
 
 	rows := make([]model.LeaderboardRow, 0, len(competitors))

@@ -28,6 +28,9 @@ type Config struct {
 	EnginePath string
 	// Where downloaded market data CSVs are cached.
 	DataDir string
+	// The built dashboard. Serving it from the platform gives the browser one
+	// origin for the page, the API and the socket.
+	FrontendDir string
 
 	// The Python agent service.
 	AgentServiceURL string
@@ -64,6 +67,7 @@ func Load() (Config, error) {
 		DatabaseURL:     env("ARENA_DATABASE_URL", "sqlite://"+filepath.Join(root, "data", "arena.db")),
 		EnginePath:      env("ARENA_ENGINE_PATH", filepath.Join(root, "engine", "target", "release", "arena-engine")),
 		DataDir:         env("ARENA_DATA_DIR", filepath.Join(root, "data")),
+		FrontendDir:     env("ARENA_FRONTEND_DIR", filepath.Join(root, "frontend", "dist")),
 		AgentServiceURL: env("ARENA_AGENT_URL", "http://127.0.0.1:8100"),
 		AgentTimeout:    envDuration("ARENA_AGENT_TIMEOUT", 20*time.Second),
 		TickInterval:    envDuration("ARENA_TICK_INTERVAL", 30*time.Second),

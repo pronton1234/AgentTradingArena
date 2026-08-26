@@ -36,6 +36,9 @@ type Server struct {
 	Arena ArenaHandle
 	// Handles WebSocket upgrades.
 	WS http.Handler
+	// Serves the built dashboard, when one has been built. Nil in development,
+	// where Vite serves it.
+	Static http.Handler
 
 	// Per-key request limiter for authenticated routes.
 	Limiter *RateLimiter
@@ -82,6 +85,13 @@ func (s *Server) Routes() http.Handler {
 
 	if s.WS != nil {
 		mux.Handle("/ws", s.WS)
+	}
+
+	// The dashboard is mounted last, on the root pattern, so every route above
+	// still wins. Go's mux prefers the more specific pattern regardless, but
+	// ordering it this way makes the intent legible.
+	if s.Static != nil {
+		mux.Handle("/", s.Static)
 	}
 
 	return s.withMiddleware(mux)

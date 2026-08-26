@@ -93,6 +93,18 @@ func run() error {
 
 	hub := ws.NewHub(log, cfg.CORSOrigins)
 
+	// Serve the built dashboard from this process when one exists, so the whole
+	// app is a single origin on one port. Absent in development, where Vite
+	// serves it and proxies the API.
+	var static http.Handler
+	if site := api.NewStaticSite(cfg.FrontendDir); site != nil {
+		static = site
+		log.Info("serving the dashboard", "dir", cfg.FrontendDir)
+	} else {
+		log.Info("no built dashboard found; API only",
+			"looked_in", cfg.FrontendDir, "hint", "run `make frontend`")
+	}
+
 	srv := &api.Server{
 		Store:       st,
 		Queue:       queue,
@@ -101,6 +113,7 @@ func run() error {
 		AgentURL:    cfg.AgentServiceURL,
 		CORSOrigins: cfg.CORSOrigins,
 		WS:          hub,
+		Static:      static,
 		// 120 authenticated requests a minute per key: enough for an owner to
 		// poll their agent's standing, far short of monopolising the service.
 		Limiter: api.NewRateLimiter(120, time.Minute),

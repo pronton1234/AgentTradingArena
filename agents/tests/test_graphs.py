@@ -352,3 +352,83 @@ def test_no_agent_tries_to_short_an_instrument_that_forbids_it(strategy):
     )
     for o in orders(r):
         assert o.side != "sell", f"{strategy} tried to short a non-shortable instrument"
+
+
+# --- the LLM review layer can veto every strategy ---------------------------
+
+
+def _verdict(action, size_multiplier=1.0):
+    from arena_agents.llm import Verdict
+
+    return Verdict(
+        action=action,
+        size_multiplier=size_multiplier,
+        thesis="reviewed",
+        explanation="reviewed",
+        confidence=0.5,
+    )
+
+
+@pytest.mark.parametrize("strategy", ["momentum", "contrarian", "market_maker", "event_binary"])
+def test_the_llm_can_veto_any_strategy(strategy, monkeypatch):
+    # This shipped broken for the market maker. Two-sided strategies express
+    # themselves as a list of quotes rather than one proposal, and the verdict
+    # only reached the proposal — so the model said "skip quotes, the spread is
+    # below costs" and the quotes went out anyway.
+    import arena_agents.graphs.base as base
+
+    monkeypatch.setattr(base, "consult", lambda **kwargs: _verdict("hold"))
+
+    if strategy == "event_binary":
+        # An event agent only reaches the review layer when it has found an
+        # edge, so the fixture has to give it one: a probability drifting up
+        # from 0.20 to 0.60 puts its estimate above the ask.
+        history = [
+            {"ts": i, "open": p, "high": p, "low": p, "close": p, "volume": 100.0}
+            for i, p in enumerate([0.20, 0.22, 0.25, 0.45, 0.55, 0.60])
+        ]
+        req = request(
+            "event_binary",
+            allow_llm=True,
+            symbol="KXEVENT-26",
+            asset_class="event",
+            settlement="binary",
+            last=0.60,
+            spread_frac=0.02,
+            history=history,
+        )
+    else:
+        req = request(
+            strategy,
+            allow_llm=True,
+            last=100.0,
+            technicals={"momentum": 0.10, "trend_strength": 0.03, "zscore": -3.0, "realized_vol": 0.3},
+        )
+
+    r = decide(req)
+    assert r.reasoning.used_llm is True, f"{strategy} never reached the review layer"
+    assert orders(r) == [], f"the LLM's veto did not stop {strategy}"
+
+
+@pytest.mark.parametrize("strategy", ["momentum", "contrarian", "market_maker"])
+def test_the_llm_can_resize_any_strategy(strategy, monkeypatch):
+    import arena_agents.graphs.base as base
+
+    def sized(multiplier):
+        return lambda **kwargs: _verdict("buy" if strategy != "market_maker" else "buy", multiplier)
+
+    build = lambda: request(
+        strategy,
+        allow_llm=True,
+        last=100.0,
+        technicals={"momentum": 0.10, "trend_strength": 0.03, "zscore": -3.0, "realized_vol": 0.3},
+    )
+
+    monkeypatch.setattr(base, "consult", sized(1.0))
+    full = sum(o.qty for o in orders(decide(build())))
+
+    monkeypatch.setattr(base, "consult", sized(0.5))
+    half = sum(o.qty for o in orders(decide(build())))
+
+    assert full > 0, f"{strategy} placed nothing to resize"
+    assert half < full, f"the LLM's size cut did not reach {strategy}: {half} vs {full}"
