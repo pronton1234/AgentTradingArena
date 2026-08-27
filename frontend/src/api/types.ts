@@ -333,3 +333,83 @@ export interface SavedAgent {
   status: AgentStatus;
   created_at: string;
 }
+
+// --- duels and the ladder --------------------------------------------------
+
+export type Market = "crypto" | "equity";
+export type DuelOutcome = "challenger_wins" | "opponent_wins" | "draw";
+
+export interface LadderEntry {
+  rank: number;
+  agent_id: number;
+  agent_name: string;
+  kind: string;
+  owner_label?: string;
+  market: string;
+  rating: number;
+  /** A word for the number, because "1240" means nothing on its own. */
+  tier: string;
+  games: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  /** True for the example agents, whose ratings are pegged. */
+  fixed: boolean;
+}
+
+export interface Duel {
+  id: string;
+  market: string;
+  seed: number;
+  challenger_id: number;
+  opponent_id: number;
+  interference: boolean;
+  status: string;
+  outcome?: DuelOutcome;
+  margin: number;
+  from_ts: number;
+  to_ts: number;
+  error?: string;
+  created_at: string;
+  finished_at?: string;
+}
+
+export interface RatingUpdate {
+  agent_id: number;
+  market: string;
+  before: number;
+  after: number;
+  delta: number;
+}
+
+export interface DuelSide {
+  result: AgentResult;
+  /** Failed three decisions in a row and was dropped for the remainder. */
+  forfeited: boolean;
+  failed_decisions: number;
+}
+
+/** The whole recording, which is what the browser animates. */
+export interface DuelReplay {
+  duel_id: string;
+  seed: number;
+  symbols: string[];
+  interval: string;
+  from_ts: number;
+  to_ts: number;
+  bars: number;
+  starting_cash: number;
+  interference: boolean;
+  challenger: DuelSide;
+  opponent: DuelSide;
+  baseline: AgentResult;
+  outcome: DuelOutcome;
+  margin: number;
+  agent_vs_agent_fills: number;
+  elapsed_ms: number;
+}
+
+export interface DuelFought {
+  duel: Duel;
+  rating_updates: RatingUpdate[];
+}

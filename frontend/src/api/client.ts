@@ -9,7 +9,12 @@ import type {
   Instrument,
   LeaderboardRow,
   ReasoningEvent,
+  Duel,
+  DuelFought,
+  DuelReplay,
   GraphShape,
+  LadderEntry,
+  Market,
   SavedAgent,
   Session,
   WsMessage,
@@ -100,6 +105,42 @@ export const api = {
     get<{ ts: number; equity: number }[] | null>(
       `/api/sessions/${encodeURIComponent(sessionId)}/equity?agent=${agentId}`,
     ).then(list),
+  // --- duels and the ladder -------------------------------------------------
+
+  ladder(market: Market, signal?: AbortSignal): Promise<{ market: string; entries: LadderEntry[] }> {
+    return get(`/api/ladder/${market}`, signal);
+  },
+
+  duels(agentId?: number, signal?: AbortSignal): Promise<Duel[]> {
+    const query = agentId ? `?agent_id=${agentId}` : "";
+    return get<Duel[]>(`/api/duels${query}`, signal).then(list);
+  },
+
+  duel(id: string, signal?: AbortSignal): Promise<Duel> {
+    return get<Duel>(`/api/duels/${id}`, signal);
+  },
+
+  /** The whole recording. Immutable once fought, so it caches forever. */
+  duelReplay(id: string, signal?: AbortSignal): Promise<DuelReplay> {
+    return get<DuelReplay>(`/api/duels/${id}/replay`, signal);
+  },
+
+  /**
+   * Start a duel and wait for it.
+   *
+   * Synchronous on purpose: 250 daily bars is seconds, and waiting for an
+   * answer is a better experience than polling for one.
+   */
+  challenge(body: {
+    challenger_id: number;
+    opponent_id?: number;
+    market: Market;
+    interference: boolean;
+    auto_pair?: boolean;
+  }): Promise<DuelFought> {
+    return post<DuelFought>("/api/duels", body);
+  },
+
   // --- authoring -----------------------------------------------------------
 
   /** Ask the model to write an agent from a description. */

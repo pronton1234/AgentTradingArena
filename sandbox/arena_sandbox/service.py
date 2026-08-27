@@ -125,6 +125,58 @@ async def run(body: RunRequest) -> JSONResponse:
     })
 
 
+@app.post("/decide")
+async def decide(request: dict) -> JSONResponse:
+    """The engine's agent protocol, served out of the sandbox.
+
+    The engine speaks one language to every agent — POST a DecisionRequest to
+    /decide, read a DecisionResponse back — and knows nothing about code or
+    sandboxes. That uniformity is worth keeping: it means a duel can put a
+    built-in strategy against somebody's Python without the engine having a
+    branch for it.
+
+    So the code travels inside the request, in the `config` the platform
+    attached to this agent. The sandbox is stateless as a result: any host can
+    serve any decision, nothing needs uploading first, and a rolled-back
+    version takes effect on the very next bar.
+    """
+    import asyncio
+
+    config = request.get("config") or {}
+    code = config.get("code") if isinstance(config, dict) else None
+    if not isinstance(code, str) or not code.strip():
+        # The engine treats `error` as a failed decision and holds, which is
+        # exactly right: this agent cannot trade, and the arena carries on.
+        return JSONResponse({
+            "actions": [],
+            "reasoning": {"thesis": "no code", "decided_by": "sandbox"},
+            "error": "this agent has no code attached to its decision request",
+        })
+
+    agent_id = int(request.get("agent_id") or 0)
+    pool = pools.take()
+    loop = asyncio.get_running_loop()
+    outcome = await loop.run_in_executor(pools.executor, pool.run, code, request, agent_id)
+
+    if not outcome.ok or outcome.decision is None:
+        return JSONResponse({
+            "actions": [],
+            "reasoning": {"thesis": "no decision", "decided_by": "sandbox"},
+            "latency_ms": outcome.duration_ms,
+            "error": outcome.error or "the agent produced no decision",
+        })
+
+    decision = dict(outcome.decision)
+    decision["latency_ms"] = outcome.duration_ms
+    return JSONResponse(decision)
+
+
+@app.get("/health/ready")
+def ready() -> dict:
+    """The engine health-checks its agent endpoint before a run."""
+    return {"status": "ok"}
+
+
 def main() -> None:  # pragma: no cover - the entry point
     import uvicorn
 

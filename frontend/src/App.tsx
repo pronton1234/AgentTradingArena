@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { SignIn } from "./components/SignIn";
 import { Backtests } from "./pages/Backtests";
+import { Ladder } from "./pages/Ladder";
 import { BacktestResult } from "./pages/BacktestResult";
 import { Landing } from "./pages/Landing";
 import { LiveArena } from "./pages/LiveArena";
@@ -16,10 +17,15 @@ const GITHUB_URL = "https://github.com/pronton1234/agent-trading-arena";
  */
 const Author = lazy(() => import("./pages/Author").then((m) => ({ default: m.Author })));
 
+/** The replay carries its own chart and scrubbing machinery. */
+const Duel = lazy(() => import("./pages/Duel").then((m) => ({ default: m.Duel })));
+
 type View =
   | { name: "home" }
   | { name: "arena" }
   | { name: "build" }
+  | { name: "ladder" }
+  | { name: "duel"; id: string }
   | { name: "backtests" }
   | { name: "result"; id: string };
 
@@ -31,7 +37,7 @@ interface Me {
 /**
  * Routing is a state variable kept in sync with the hash.
  *
- * Five views and no need for nested routes or loaders, so a router would be
+ * Seven views and no need for nested routes or loaders, so a router would be
  * more configuration than navigation. The hash keeps deep links and reloads
  * working, which is the one thing you actually miss without one.
  */
@@ -115,6 +121,12 @@ export function App() {
               Build
             </NavButton>
             <NavButton
+              active={view.name === "ladder" || view.name === "duel"}
+              onClick={() => setView({ name: "ladder" })}
+            >
+              Ladder
+            </NavButton>
+            <NavButton
               active={view.name === "backtests" || view.name === "result"}
               onClick={() => setView({ name: "backtests" })}
             >
@@ -179,6 +191,19 @@ export function App() {
         />
       )}
       {view.name === "arena" && <LiveArena />}
+      {view.name === "ladder" && (
+        <Ladder
+          signedIn={me.signed_in}
+          onSignIn={() => setShowSignIn(true)}
+          onOpenDuel={(id) => setView({ name: "duel", id })}
+          onBuildAgent={() => setView({ name: "build" })}
+        />
+      )}
+      {view.name === "duel" && (
+        <Suspense fallback={<Loading>Loading the recording…</Loading>}>
+          <Duel id={view.id} onBack={() => setView({ name: "ladder" })} />
+        </Suspense>
+      )}
       {view.name === "build" && (
         <Suspense fallback={<Loading>Opening the editor…</Loading>}>
           <Author signedIn={me.signed_in} onSignIn={() => setShowSignIn(true)} />
@@ -260,6 +285,11 @@ function parseHash(hash: string): View {
   }
   if (clean === "backtests") return { name: "backtests" };
   if (clean === "build") return { name: "build" };
+  if (clean === "ladder") return { name: "ladder" };
+  if (clean.startsWith("duels/")) {
+    const id = clean.slice("duels/".length);
+    if (id) return { name: "duel", id };
+  }
   if (clean === "live" || clean === "arena") return { name: "arena" };
   return { name: "home" };
 }
@@ -272,6 +302,10 @@ function toHash(view: View): string {
       return "#/live";
     case "build":
       return "#/build";
+    case "ladder":
+      return "#/ladder";
+    case "duel":
+      return `#/duels/${view.id}`;
     case "backtests":
       return "#/backtests";
     case "result":
