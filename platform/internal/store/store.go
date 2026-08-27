@@ -51,6 +51,13 @@ type Store interface {
 	ListAgentVersions(ctx context.Context, agentID int64) ([]model.AgentVersion, error)
 	RestoreAgentVersion(ctx context.Context, agentID int64, version int) (*model.AgentVersion, error)
 
+	// Model provider keys, held encrypted. Nothing in this layer can produce a
+	// plaintext key, which is deliberate.
+	PutModelKey(ctx context.Context, k model.ModelKey) error
+	ListModelKeys(ctx context.Context, userID int64) ([]model.ModelKey, error)
+	DeleteModelKey(ctx context.Context, userID int64, provider string) error
+	ModelKeyForAgent(ctx context.Context, agentID int64) (provider, ciphertext, baseURL, model string, err error)
+
 	// Sessions
 	CreateSession(ctx context.Context, s *model.Session) error
 	GetSession(ctx context.Context, id string) (*model.Session, error)

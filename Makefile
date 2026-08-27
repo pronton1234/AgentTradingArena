@@ -40,7 +40,7 @@ agents-venv: ## Create the Python virtualenv and install the agents
 # --- test ------------------------------------------------------------------
 
 .PHONY: test
-test: test-engine test-cpp test-platform test-agents test-frontend ## Run every suite
+test: test-engine test-cpp test-platform test-agents test-sandbox test-frontend ## Run every suite
 
 .PHONY: test-engine
 test-engine: ## Rust: unit, property and C++/Rust differential tests
@@ -59,6 +59,10 @@ test-platform: ## Go: storage, risk vectors, arena, engine protocol
 .PHONY: test-agents
 test-agents: ## Python: agent behaviour and the wire contract
 	$(PY) -m pytest agents/tests -q
+
+.PHONY: test-sandbox
+test-sandbox: ## Python: that untrusted code stays contained
+	$(PY) -m pytest sandbox/tests -q
 
 .PHONY: test-frontend
 test-frontend: ## TypeScript: types and the wire contract

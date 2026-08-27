@@ -20,6 +20,7 @@ import (
 
 	"github.com/pronton1234/agent-trading-arena/platform/internal/auth"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/jobs"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/llmbroker"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/marketdata"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/model"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/store"
@@ -44,6 +45,16 @@ type Server struct {
 	// to run the platform privately.
 	Auth *auth.Service
 
+	// Model brokering. Nil for a deployment that does not let agents call a
+	// model at all, which is a coherent way to run this and the default when no
+	// encryption key is configured.
+	Broker    *llmbroker.Broker
+	SecretBox *llmbroker.SecretBox
+	// Shared secret the sandbox presents on the internal broker route. Empty
+	// closes that route, which is the safe default for an endpoint that spends
+	// users' money.
+	SandboxToken string
+
 	// Per-key request limiter for authenticated routes.
 	Limiter *RateLimiter
 
@@ -66,6 +77,7 @@ func (s *Server) Routes() http.Handler {
 
 	s.registerAuthRoutes(mux)
 	s.registerAuthoringRoutes(mux)
+	s.registerLLMRoutes(mux)
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/instruments", s.listInstruments)

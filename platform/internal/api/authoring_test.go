@@ -27,6 +27,9 @@ type authoringHarness struct {
 	server *httptest.Server
 	store  *store.SQLite
 	mailer *capturingMailer
+	// Kept so a test can stand the server back up with more enabled — the
+	// sign-in service holds rate-limiting state that must not be rebuilt.
+	auth *auth.Service
 }
 
 // capturingMailer keeps the sign-in link instead of sending it, so tests can
@@ -78,7 +81,7 @@ func newAuthoringHarness(t *testing.T) *authoringHarness {
 	}
 	srv := httptest.NewServer(api.Routes())
 	t.Cleanup(srv.Close)
-	return &authoringHarness{t: t, server: srv, store: st, mailer: mailer}
+	return &authoringHarness{t: t, server: srv, store: st, mailer: mailer, auth: api.Auth}
 }
 
 // signIn walks the real magic-link flow and returns a cookie-bearing client.

@@ -100,9 +100,9 @@ const (
 // back a bad edit wants the file that worked rather than a reconstruction of
 // it.
 type AgentVersion struct {
-	ID      int64 `json:"id"`
-	AgentID int64 `json:"agent_id"`
-	Version int   `json:"version"`
+	ID      int64  `json:"id"`
+	AgentID int64  `json:"agent_id"`
+	Version int    `json:"version"`
 	Code    string `json:"code"`
 	// What the author asked for, when the model wrote it. Empty for hand edits.
 	Description string `json:"description,omitempty"`
@@ -139,8 +139,8 @@ type Agent struct {
 	// The account that created this agent. Zero for agents registered by API
 	// key alone, which is still supported for webhook owners.
 	OwnerUserID int64       `json:"owner_user_id,omitempty"`
-	Status       AgentStatus `json:"status"`
-	CreatedAt    time.Time   `json:"created_at"`
+	Status      AgentStatus `json:"status"`
+	CreatedAt   time.Time   `json:"created_at"`
 }
 
 type SessionKind string
@@ -206,21 +206,21 @@ type EquityPoint struct {
 
 // ReasoningEvent is one entry in the live reasoning feed.
 type ReasoningEvent struct {
-	ID         int64           `json:"id"`
-	SessionID  string          `json:"session_id"`
-	AgentID    int64           `json:"agent_id"`
-	AgentName  string          `json:"agent_name"`
-	TsNano     int64           `json:"ts"`
-	Tick       uint64          `json:"tick"`
-	Thesis     string          `json:"thesis"`
-	Explanation string         `json:"explanation"`
-	Confidence float64         `json:"confidence"`
-	Signals    json.RawMessage `json:"signals,omitempty"`
-	DecidedBy  string          `json:"decided_by"`
-	UsedLLM    bool            `json:"used_llm"`
-	Model      string          `json:"model,omitempty"`
-	LatencyMs  float64         `json:"latency_ms"`
-	Actions    []string        `json:"actions"`
+	ID          int64           `json:"id"`
+	SessionID   string          `json:"session_id"`
+	AgentID     int64           `json:"agent_id"`
+	AgentName   string          `json:"agent_name"`
+	TsNano      int64           `json:"ts"`
+	Tick        uint64          `json:"tick"`
+	Thesis      string          `json:"thesis"`
+	Explanation string          `json:"explanation"`
+	Confidence  float64         `json:"confidence"`
+	Signals     json.RawMessage `json:"signals,omitempty"`
+	DecidedBy   string          `json:"decided_by"`
+	UsedLLM     bool            `json:"used_llm"`
+	Model       string          `json:"model,omitempty"`
+	LatencyMs   float64         `json:"latency_ms"`
+	Actions     []string        `json:"actions"`
 	// What the risk gate refused, and why. Shown in the same feed as the
 	// reasoning so server-side enforcement is legible rather than invisible.
 	Rejections []string `json:"rejections"`
@@ -301,4 +301,26 @@ type MagicLink struct {
 	ExpiresAt time.Time
 	// Set when redeemed, so a link cannot be replayed out of someone's inbox.
 	UsedAt *time.Time
+}
+
+// ModelKey is a user's API key for one model provider, held encrypted.
+//
+// Ciphertext is json:"-" so that no handler can return it by accident — the
+// safest way to keep a secret out of a response is for the type not to be able
+// to carry it there.
+type ModelKey struct {
+	ID       int64  `json:"id"`
+	UserID   int64  `json:"-"`
+	Provider string `json:"provider"`
+	// Encrypted with the platform's master secret. Never leaves the server.
+	Ciphertext string `json:"-"`
+	// A stable, non-reversible identifier, so the UI can say "still the same
+	// key" without the key.
+	Fingerprint string `json:"fingerprint"`
+	// The last four characters, for recognising it in a list.
+	Hint string `json:"hint"`
+	// For OpenAI-compatible providers.
+	BaseURL   string    `json:"base_url,omitempty"`
+	Model     string    `json:"model,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }

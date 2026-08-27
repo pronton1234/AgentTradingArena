@@ -36,6 +36,20 @@ type Config struct {
 	AgentServiceURL string
 	AgentTimeout    time.Duration
 
+	// The sandbox that runs user-submitted code. Empty disables authored
+	// agents entirely, which is the right default: a platform that has not
+	// been given somewhere safe to run strangers' code should not run it.
+	SandboxURL     string
+	SandboxTimeout time.Duration
+	// Shared secret the sandbox presents when calling back for a model
+	// completion. Empty closes that route.
+	SandboxToken string
+
+	// Master secret for encrypting users' provider keys. In production this
+	// comes from Secret Manager. Empty means the platform will not accept a
+	// key at all, rather than storing one in the clear.
+	ModelKeySecret string
+
 	// Live arena
 	TickInterval    time.Duration
 	StartingCash    float64
@@ -76,6 +90,10 @@ func Load() (Config, error) {
 		FrontendDir:     env("ARENA_FRONTEND_DIR", filepath.Join(root, "frontend", "dist")),
 		AgentServiceURL: env("ARENA_AGENT_URL", "http://127.0.0.1:8100"),
 		AgentTimeout:    envDuration("ARENA_AGENT_TIMEOUT", 20*time.Second),
+		SandboxURL:      env("ARENA_SANDBOX_URL", ""),
+		SandboxTimeout:  envDuration("ARENA_SANDBOX_TIMEOUT", 30*time.Second),
+		SandboxToken:    env("ARENA_SANDBOX_TOKEN", ""),
+		ModelKeySecret:  env("ARENA_MODEL_KEY_SECRET", ""),
 		TickInterval:    envDuration("ARENA_TICK_INTERVAL", 30*time.Second),
 		StartingCash:    envFloat("ARENA_STARTING_CASH", 100_000),
 		ArenaSymbols:    splitList(env("ARENA_SYMBOLS", "BTC-USD,ETH-USD")),

@@ -1,0 +1,5 @@
+# Deliberately short. Every package here is one an agent's process inherits.
+fastapi==0.115.6
+uvicorn==0.34.0
+pydantic==2.10.4
+langgraph==0.2.60

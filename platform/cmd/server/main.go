@@ -20,6 +20,7 @@ import (
 	"github.com/pronton1234/agent-trading-arena/platform/internal/config"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/engineproc"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/jobs"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/llmbroker"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/marketdata"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/model"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/store"
@@ -116,21 +117,51 @@ func run() error {
 			"looked_in", cfg.FrontendDir, "hint", "run `make frontend`")
 	}
 
+	// Model brokering, if this deployment has been given somewhere to keep the
+	// keys. Without a master secret the platform refuses to accept a key at all
+	// rather than holding one in the clear, so both of these stay nil and the
+	// key routes answer 501.
+	var secretBox *llmbroker.SecretBox
+	var broker *llmbroker.Broker
+	if cfg.ModelKeySecret != "" {
+		box, err := llmbroker.NewSecretBox(cfg.ModelKeySecret)
+		if err != nil {
+			log.Error("model key encryption is misconfigured", "err", err)
+			return err
+		}
+		secretBox = box
+		broker = llmbroker.New(st, box, log)
+		log.Info("model brokering enabled")
+	} else {
+		log.Info("model brokering disabled (set ARENA_MODEL_KEY_SECRET to enable)")
+	}
+
+	if cfg.SandboxURL != "" && cfg.SandboxToken == "" {
+		// The sandbox calls back to spend users' money. Without a shared secret
+		// that route is closed, which would leave every ask_model() silently
+		// returning nothing — better to say so at start-up.
+		log.Warn("a sandbox is configured but ARENA_SANDBOX_TOKEN is not set; " +
+			"agents will not be able to call a model")
+	}
+
 	srv := &api.Server{
-		Store:       st,
-		Queue:       queue,
-		Catalog:     catalog,
-		Log:         log,
-		AgentURL:    cfg.AgentServiceURL,
-		CORSOrigins: cfg.CORSOrigins,
-		WS:          hub,
-		Static:      static,
-		Auth:        authService,
+		Store:        st,
+		Queue:        queue,
+		Catalog:      catalog,
+		Log:          log,
+		AgentURL:     cfg.AgentServiceURL,
+		CORSOrigins:  cfg.CORSOrigins,
+		WS:           hub,
+		Static:       static,
+		Auth:         authService,
+		Broker:       broker,
+		SecretBox:    secretBox,
+		SandboxToken: cfg.SandboxToken,
 		// 120 authenticated requests a minute per key: enough for an owner to
 		// poll their agent's standing, far short of monopolising the service.
 		Limiter: api.NewRateLimiter(120, time.Minute),
-		Version:     version,
-		Started:     time.Now(),
+		Version: version,
+		Started: time.Now(),
 	}
 
 	// The live arena is opt-in. It holds a long-lived connection to an

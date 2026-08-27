@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,7 +57,7 @@ func (s *Server) proxyToAgents(w http.ResponseWriter, r *http.Request, path stri
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), authoringTimeout)
+	ctx, cancel := contextWithTimeout(r, authoringTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,

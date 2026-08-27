@@ -199,6 +199,26 @@ CREATE TABLE IF NOT EXISTS agent_versions (
   UNIQUE(agent_id, version)
 );
 CREATE INDEX IF NOT EXISTS idx_versions_agent ON agent_versions(agent_id, version DESC);
+
+-- A user's model provider key, encrypted.
+--
+-- The ciphertext is useless without the master secret, which lives in Secret
+-- Manager and never on this disk. The fingerprint lets the UI say "still the
+-- same key" and lets us notice a key shared between accounts, without either
+-- requiring the plaintext. One key per provider per user.
+CREATE TABLE IF NOT EXISTS model_keys (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER NOT NULL,
+  provider    TEXT NOT NULL,
+  ciphertext  TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  hint        TEXT NOT NULL DEFAULT '',
+  base_url    TEXT NOT NULL DEFAULT '',
+  model       TEXT NOT NULL DEFAULT '',
+  created_at  INTEGER NOT NULL,
+  UNIQUE(user_id, provider)
+);
+CREATE INDEX IF NOT EXISTS idx_model_keys_user ON model_keys(user_id);
 `
 
 // addedColumns are columns introduced after a table first shipped.

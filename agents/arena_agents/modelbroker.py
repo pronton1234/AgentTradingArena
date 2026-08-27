@@ -30,6 +30,15 @@ log = logging.getLogger(__name__)
 BROKER_URL = os.environ.get("ARENA_MODEL_BROKER_URL", "")
 TIMEOUT_SECONDS = 25
 
+# Whether the direct-to-provider fallback below may be used at all.
+#
+# Off unless someone explicitly turns it on. The fallback spends whatever key
+# happens to be in the environment, which is the right thing on a developer's
+# laptop and precisely the wrong thing anywhere else — and "anywhere else"
+# includes any future host where a key ends up in the environment for an
+# unrelated reason. Opt-in, so that path cannot be reached by accident.
+ALLOW_DIRECT_CALLS = os.environ.get("ARENA_ALLOW_DIRECT_MODEL_CALLS") == "1"
+
 
 def ask(request: DecisionRequest, prompt: str, max_tokens: int = 300) -> str:
     """Ask the model registered for this agent. Returns "" if unavailable.
@@ -42,7 +51,18 @@ def ask(request: DecisionRequest, prompt: str, max_tokens: int = 300) -> str:
     if not prompt:
         return ""
 
+    # Inside the sandbox there is no network and no socket to open. The fork
+    # server hands each decision one end of a socketpair before it forks, and
+    # that descriptor is the only channel out of the process. It is checked
+    # first because when it exists it is the only path that can work.
+    text = _ask_over_inherited_channel(request, prompt, max_tokens)
+    if text is not None:
+        return text
+
     if not BROKER_URL:
+        if not ALLOW_DIRECT_CALLS:
+            log.warning("no model broker is configured; ask_model returns nothing")
+            return ""
         return _ask_directly(request, prompt, max_tokens)
 
     payload = json.dumps({
@@ -69,12 +89,46 @@ def ask(request: DecisionRequest, prompt: str, max_tokens: int = 300) -> str:
     return ""
 
 
+def _ask_over_inherited_channel(
+    request: DecisionRequest, prompt: str, max_tokens: int
+) -> str | None:
+    """The sandbox path. Returns None when there is no inherited channel.
+
+    None rather than "" so the caller can tell "no channel here, try something
+    else" apart from "the channel answered, and the answer was nothing".
+    """
+    if not os.environ.get("ARENA_MODEL_FD"):
+        return None
+    try:
+        # Imported lazily: this module is also used outside the sandbox, where
+        # arena_sandbox is not installed.
+        from arena_sandbox.modelchannel import ask as ask_over_channel
+    except ImportError:
+        return None
+
+    try:
+        return ask_over_channel(
+            prompt=prompt,
+            max_tokens=max_tokens,
+            agent_id=int(getattr(request, "agent_id", 0) or 0),
+            session_id=str(getattr(request, "session_id", "") or ""),
+        )
+    except Exception as exc:
+        log.warning("the model channel failed: %s", exc)
+        return ""
+
+
 def _ask_directly(request: DecisionRequest, prompt: str, max_tokens: int) -> str:
     """Fallback for local development, when no broker is configured.
 
-    Uses the ambient ANTHROPIC_API_KEY. This path does not exist in the sandbox,
-    where there is no network and no key — it is here so someone can run and
-    debug an agent on their own machine without standing up the platform.
+    Uses the ambient ANTHROPIC_API_KEY, and runs only when
+    ARENA_ALLOW_DIRECT_MODEL_CALLS=1 says so. It exists so someone can debug an
+    agent on their own machine without standing up the platform.
+
+    Three separate things stop this from running in the sandbox: there is no
+    network, there is no key in the environment, and the opt-in is absent. Any
+    one of them would do; the reason for all three is that this is the function
+    that would spend a key an agent should never have been able to reach.
     """
     model = (request.config or {}).get("model") or "claude-sonnet-5"
     try:
