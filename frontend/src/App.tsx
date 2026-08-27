@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { SignIn } from "./components/SignIn";
 import { Backtests } from "./pages/Backtests";
 import { BacktestResult } from "./pages/BacktestResult";
@@ -7,9 +7,19 @@ import { LiveArena } from "./pages/LiveArena";
 
 const GITHUB_URL = "https://github.com/pronton1234/agent-trading-arena";
 
+/**
+ * The editor is loaded on demand.
+ *
+ * CodeMirror is most of the JavaScript on this site, and only one page uses it.
+ * A visitor reading the landing page or watching the arena should not download
+ * a Python editor to do it.
+ */
+const Author = lazy(() => import("./pages/Author").then((m) => ({ default: m.Author })));
+
 type View =
   | { name: "home" }
   | { name: "arena" }
+  | { name: "build" }
   | { name: "backtests" }
   | { name: "result"; id: string };
 
@@ -21,7 +31,7 @@ interface Me {
 /**
  * Routing is a state variable kept in sync with the hash.
  *
- * Four views and no need for nested routes or loaders, so a router would be
+ * Five views and no need for nested routes or loaders, so a router would be
  * more configuration than navigation. The hash keeps deep links and reloads
  * working, which is the one thing you actually miss without one.
  */
@@ -75,6 +85,7 @@ export function App() {
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
       <header
+        className="app-header"
         style={{
           display: "flex",
           alignItems: "center",
@@ -85,7 +96,10 @@ export function App() {
           gap: 16,
         }}
       >
-        <div style={{ display: "flex", alignItems: "baseline", gap: 22, minWidth: 0 }}>
+        <div
+          className="app-brand"
+          style={{ display: "flex", alignItems: "baseline", gap: 22, minWidth: 0 }}
+        >
           <button
             onClick={() => setView({ name: "home" })}
             className="serif"
@@ -96,6 +110,9 @@ export function App() {
           <nav style={{ display: "flex", gap: 2 }}>
             <NavButton active={view.name === "arena"} onClick={() => setView({ name: "arena" })}>
               Live
+            </NavButton>
+            <NavButton active={view.name === "build"} onClick={() => setView({ name: "build" })}>
+              Build
             </NavButton>
             <NavButton
               active={view.name === "backtests" || view.name === "result"}
@@ -158,10 +175,15 @@ export function App() {
           signedIn={me.signed_in}
           onWatchLive={() => setView({ name: "arena" })}
           onBacktest={() => setView({ name: "backtests" })}
-          onBuildAgent={() => (me.signed_in ? setView({ name: "backtests" }) : setShowSignIn(true))}
+          onBuildAgent={() => setView({ name: "build" })}
         />
       )}
       {view.name === "arena" && <LiveArena />}
+      {view.name === "build" && (
+        <Suspense fallback={<Loading>Opening the editor…</Loading>}>
+          <Author signedIn={me.signed_in} onSignIn={() => setShowSignIn(true)} />
+        </Suspense>
+      )}
       {view.name === "backtests" && <Backtests onOpen={(id) => setView({ name: "result", id })} />}
       {view.name === "result" && (
         <BacktestResult id={view.id} onBack={() => setView({ name: "backtests" })} />
@@ -176,6 +198,22 @@ export function App() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+function Loading({ children }: { children: React.ReactNode }) {
+  return (
+    <div
+      style={{
+        flex: 1,
+        display: "grid",
+        placeItems: "center",
+        color: "var(--ink-faint)",
+        fontSize: 13,
+      }}
+    >
+      {children}
     </div>
   );
 }
@@ -221,6 +259,7 @@ function parseHash(hash: string): View {
     if (id) return { name: "result", id };
   }
   if (clean === "backtests") return { name: "backtests" };
+  if (clean === "build") return { name: "build" };
   if (clean === "live" || clean === "arena") return { name: "arena" };
   return { name: "home" };
 }
@@ -231,6 +270,8 @@ function toHash(view: View): string {
       return "#/";
     case "arena":
       return "#/live";
+    case "build":
+      return "#/build";
     case "backtests":
       return "#/backtests";
     case "result":

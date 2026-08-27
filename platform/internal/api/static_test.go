@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -99,5 +100,73 @@ func TestDirectoryTraversalIsRefused(t *testing.T) {
 	// the shell rather than escaping the directory.
 	if rec.Code != http.StatusOK || rec.Body.String() != "<!doctype html><div id=root>" {
 		t.Errorf("traversal was not contained: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestTheShellFollowsARebuild(t *testing.T) {
+	// A shell cached from startup outlives the content-hashed bundles it names
+	// the moment anyone rebuilds into the same directory. The browser then gets
+	// a valid page whose every script 404s — a blank screen with nothing useful
+	// in the console.
+	dir := t.TempDir()
+	write := func(body string) {
+		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`<html><script src="/assets/index-OLD.js"></script></html>`)
+
+	site := NewStaticSite(dir)
+	if site == nil {
+		t.Fatal("no site")
+	}
+
+	write(`<html><script src="/assets/index-NEW.js"></script></html>`)
+
+	req := httptest.NewRequest("GET", "/some/client/route", nil)
+	rec := httptest.NewRecorder()
+	site.ServeHTTP(rec, req)
+
+	if !strings.Contains(rec.Body.String(), "index-NEW.js") {
+		t.Fatalf("served a stale shell: %s", rec.Body.String())
+	}
+}
+
+func TestTheShellSurvivesTheFileVanishingMidDeploy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "index.html")
+	if err := os.WriteFile(path, []byte("<html>original</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	site := NewStaticSite(dir)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	site.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d during a deploy window", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "original") {
+		t.Fatal("did not fall back to the shell it started with")
+	}
+}
+
+func TestAMissingAssetIs404NotTheShell(t *testing.T) {
+	// Asset names are content-hashed, so a request for one that is missing
+	// means the caller is on a stale shell — never a client route. Answering
+	// with HTML makes the browser complain that a script is not valid
+	// JavaScript, which points nowhere near the actual problem.
+	site := buildSite(t)
+	rec := httptest.NewRecorder()
+	site.ServeHTTP(rec, httptest.NewRequest("GET", "/assets/index-GONE.js", nil))
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status %d, want 404", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "<div id=root>") {
+		t.Fatal("served the HTML shell in answer to a script request")
 	}
 }

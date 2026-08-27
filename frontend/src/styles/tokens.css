@@ -120,3 +120,46 @@ button {
     transition-duration: 0.001ms !important;
   }
 }
+
+/*
+ * Layouts that need a breakpoint.
+ *
+ * The rest of the app styles inline, which suits one-off spacing. These two
+ * need a media query — a grid cannot reflow from two columns to one on its
+ * own without giving up the asymmetry that makes the wide layout work.
+ */
+
+/* Code beside its diagram, stacking on narrow screens. */
+.workbench {
+  display: grid;
+  gap: 18px;
+  align-items: start;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+}
+
+@media (max-width: 900px) {
+  .workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/*
+ * The header carries a wordmark, navigation, an account and a link. Below
+ * ~640px they cannot share a line without colliding, so the nav drops to its
+ * own row rather than overlapping the account controls.
+ */
+@media (max-width: 640px) {
+  .app-header {
+    flex-wrap: wrap;
+    row-gap: 10px;
+    padding: 12px 16px;
+  }
+  .app-header .app-brand {
+    /* Its own row, and the nav wraps under the wordmark when even that is
+       not enough — the alternative is a nav item sliding off the screen. */
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+  }
+}

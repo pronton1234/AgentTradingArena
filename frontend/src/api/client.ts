@@ -1,12 +1,16 @@
 /** REST client and the live WebSocket. */
 
 import type {
+  AgentVersion,
   ArenaSnapshot,
+  AuthoredAgent,
   BacktestResult,
   Fill,
   Instrument,
   LeaderboardRow,
   ReasoningEvent,
+  GraphShape,
+  SavedAgent,
   Session,
   WsMessage,
 } from "./types";
@@ -96,6 +100,56 @@ export const api = {
     get<{ ts: number; equity: number }[] | null>(
       `/api/sessions/${encodeURIComponent(sessionId)}/equity?agent=${agentId}`,
     ).then(list),
+  // --- authoring -----------------------------------------------------------
+
+  /** Ask the model to write an agent from a description. */
+  generateAgent(description: string): Promise<AuthoredAgent> {
+    return post<AuthoredAgent>("/api/author/generate", { description });
+  },
+
+  /** Compile it, build the graph, and run one decision against the fixture. */
+  validateAgent(code: string): Promise<AuthoredAgent> {
+    return post<AuthoredAgent>("/api/author/validate", { code });
+  },
+
+  /** Just the shape, for the diagram. */
+  agentGraph(code: string): Promise<GraphShape & { ok: boolean; error: string }> {
+    return post<GraphShape & { ok: boolean; error: string }>("/api/author/graph", { code });
+  },
+
+  saveNewAgent(body: {
+    name: string;
+    code: string;
+    description?: string;
+    summary?: string;
+    graph?: GraphShape;
+  }): Promise<{ agent: SavedAgent; version: AgentVersion }> {
+    return post("/api/author/agents", body);
+  },
+
+  saveAgentVersion(
+    agentId: number,
+    body: { code: string; description?: string; summary?: string; graph?: GraphShape },
+  ): Promise<AgentVersion> {
+    return post(`/api/author/agents/${agentId}/versions`, body);
+  },
+
+  agentVersions(agentId: number): Promise<AgentVersion[]> {
+    return get<AgentVersion[]>(`/api/author/agents/${agentId}/versions`);
+  },
+
+  agentVersion(agentId: number, version: number): Promise<AgentVersion> {
+    return get<AgentVersion>(`/api/author/agents/${agentId}/versions/${version}`);
+  },
+
+  restoreAgentVersion(agentId: number, version: number): Promise<AgentVersion> {
+    return post(`/api/author/agents/${agentId}/versions/${version}/restore`, {});
+  },
+
+  myAgents(): Promise<SavedAgent[]> {
+    return get<SavedAgent[]>("/api/me/agents");
+  },
+
 };
 
 /**

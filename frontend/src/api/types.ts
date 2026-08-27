@@ -275,3 +275,61 @@ export interface WsMessage<T = unknown> {
   ts: number;
   data: T;
 }
+
+// --- authoring -------------------------------------------------------------
+
+/** One node-and-edge view of a graph, as LangGraph reports it. */
+export interface GraphShape {
+  nodes: string[];
+  edges: GraphEdge[];
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  /** True when the edge is only taken under some condition. */
+  conditional: boolean;
+}
+
+/**
+ * The result of asking the agent service to write or check an agent.
+ *
+ * `ok` false is a normal, expected outcome — the editor renders `error` beside
+ * the code so the author can fix it. It is not a transport failure.
+ */
+export interface AuthoredAgent {
+  code: string;
+  ok: boolean;
+  error: string;
+  nodes: string[];
+  edges: GraphEdge[];
+  /** The decision the code produced against the shared fixture bundle. */
+  sample: {
+    actions: Array<Record<string, unknown>>;
+    thesis: string;
+    confidence?: number;
+  } | null;
+  /** One line lifted from the module docstring. */
+  summary: string;
+}
+
+export interface AgentVersion {
+  id: number;
+  agent_id: number;
+  version: number;
+  code?: string;
+  description?: string;
+  summary?: string;
+  graph?: GraphShape;
+  is_current: boolean;
+  created_at: string;
+}
+
+export interface SavedAgent {
+  id: number;
+  name: string;
+  kind: string;
+  strategy: string;
+  status: AgentStatus;
+  created_at: string;
+}
