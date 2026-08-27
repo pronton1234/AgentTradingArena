@@ -89,7 +89,31 @@ const (
 	KindHosted AgentKind = "hosted"
 	// A URL we POST market state to and read a decision back from.
 	KindWebhook AgentKind = "webhook"
+	// Python written on the site — by the model from a description, or by hand
+	// in the editor. The code is ours to run, in a sandbox, and is versioned.
+	KindAuthored AgentKind = "authored"
 )
+
+// AgentVersion is one saved revision of an authored agent's code.
+//
+// Code is stored whole. These are a few kilobytes each, and someone rolling
+// back a bad edit wants the file that worked rather than a reconstruction of
+// it.
+type AgentVersion struct {
+	ID      int64 `json:"id"`
+	AgentID int64 `json:"agent_id"`
+	Version int   `json:"version"`
+	Code    string `json:"code"`
+	// What the author asked for, when the model wrote it. Empty for hand edits.
+	Description string `json:"description,omitempty"`
+	// One line lifted from the module docstring, for the version list.
+	Summary string `json:"summary,omitempty"`
+	// The node and edge structure at the time of saving, so the history can be
+	// drawn without re-running anything.
+	Graph     json.RawMessage `json:"graph,omitempty"`
+	IsCurrent bool            `json:"is_current"`
+	CreatedAt time.Time       `json:"created_at"`
+}
 
 type AgentStatus string
 

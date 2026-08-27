@@ -180,6 +180,25 @@ CREATE TABLE IF NOT EXISTS events (
   payload    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id, id);
+
+-- Every save of an authored agent's code, oldest first.
+--
+-- Code is kept rather than diffed: these are small, and a user rolling back a
+-- broken edit wants the file that worked, not a reconstruction of it. Exactly
+-- one version per agent is current.
+CREATE TABLE IF NOT EXISTS agent_versions (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id    INTEGER NOT NULL,
+  version     INTEGER NOT NULL,
+  code        TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  summary     TEXT NOT NULL DEFAULT '',
+  graph       TEXT NOT NULL DEFAULT '{}',
+  is_current  INTEGER NOT NULL DEFAULT 0,
+  created_at  INTEGER NOT NULL,
+  UNIQUE(agent_id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_versions_agent ON agent_versions(agent_id, version DESC);
 `
 
 // addedColumns are columns introduced after a table first shipped.

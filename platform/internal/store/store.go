@@ -44,6 +44,13 @@ type Store interface {
 	// forget to check.
 	AgentByKeyHash(ctx context.Context, hash string) (*model.Agent, error)
 
+	// Authored agents: every save of the code, so a bad edit can be undone.
+	SaveAgentVersion(ctx context.Context, v *model.AgentVersion) error
+	CurrentAgentVersion(ctx context.Context, agentID int64) (*model.AgentVersion, error)
+	GetAgentVersion(ctx context.Context, agentID int64, version int) (*model.AgentVersion, error)
+	ListAgentVersions(ctx context.Context, agentID int64) ([]model.AgentVersion, error)
+	RestoreAgentVersion(ctx context.Context, agentID int64, version int) (*model.AgentVersion, error)
+
 	// Sessions
 	CreateSession(ctx context.Context, s *model.Session) error
 	GetSession(ctx context.Context, id string) (*model.Session, error)

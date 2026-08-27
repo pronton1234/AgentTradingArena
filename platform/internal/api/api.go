@@ -65,6 +65,7 @@ func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 
 	s.registerAuthRoutes(mux)
+	s.registerAuthoringRoutes(mux)
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/instruments", s.listInstruments)
