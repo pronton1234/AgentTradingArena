@@ -1,362 +1,471 @@
 /**
- * Run a backtest, and see what has been run.
+ * The lab: test an agent against history.
  *
- * The old version was a form: pick symbols, pick agents, pick an interval, type
- * a date. That is the right shape once you know what you are doing and a wall
- * when you do not. Now the common runs are one click each, and the form is
- * still there for anyone who wants it.
+ * This page had one job it could not do. It offered three fixed presets over
+ * fixed symbol sets, running only the four built-in strategies — so the agent
+ * you had just written in the editor could not be tested at all, which is the
+ * single thing this site exists for.
+ *
+ * It is now built around the three choices a test actually needs: who trades,
+ * what they trade, and over what period. Your own agents sit at the top of the
+ * roster, because they are the reason you are here; the built-ins are there to
+ * measure against.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
-import type { Instrument, Session } from "../api/types";
+import { InstrumentSearch, useSearchHotkey } from "../components/InstrumentSearch";
 import { identityFor, STRATEGIES } from "../lib/agents";
 import { relativeTime } from "../lib/format";
+import type { Match, SavedAgent, Session } from "../api/types";
 
-interface Preset {
-  id: string;
-  title: string;
-  blurb: string;
-  symbols: string[];
-  from: string;
-  interval: string;
+/** One competitor in a run: either something you wrote, or a built-in. */
+interface Contender {
+  key: string;
+  label: string;
+  detail: string;
+  colour: string;
+  /** Set for an agent the platform stores. */
+  agentId?: number;
+  /** Set for a built-in strategy. */
+  strategy?: string;
 }
 
-/**
- * Three runs worth doing first. Each answers a different question, which is why
- * there are three rather than one.
- */
-const PRESETS: Preset[] = [
-  {
-    id: "crypto",
-    title: "Crypto, three years",
-    blurb: "Bitcoin and Ethereum through the 2023–2026 run. The market that went up the most.",
-    symbols: ["BTC-USD", "ETH-USD"],
-    from: "2023-01-01",
-    interval: "1d",
-  },
-  {
-    id: "stocks",
-    title: "Stocks, three years",
-    blurb: "Apple, Nvidia and the S&P. Slower, and closed overnight and at weekends.",
-    symbols: ["AAPL", "NVDA", "SPY"],
-    from: "2023-01-01",
-    interval: "1d",
-  },
-  {
-    id: "mixed",
-    title: "Both at once",
-    blurb: "Crypto and stocks together, so agents choose between markets that behave differently.",
-    symbols: ["BTC-USD", "ETH-USD", "AAPL", "SPY"],
-    from: "2023-01-01",
-    interval: "1d",
-  },
+const PERIODS: { key: string; label: string; years: number; months?: number; interval: string }[] = [
+  { key: "3m", label: "3 months", years: 0, months: 3, interval: "1h" },
+  { key: "1y", label: "1 year", years: 1, interval: "1d" },
+  { key: "2y", label: "2 years", years: 2, interval: "1d" },
+  { key: "3y", label: "3 years", years: 3, interval: "1d" },
+  { key: "5y", label: "5 years", years: 5, interval: "1d" },
 ];
 
-interface Props {
-  onOpen: (id: string) => void;
-}
+/** Somewhere to start, so the page is never an empty form. */
+const SUGGESTED: Match[] = [
+  { symbol: "BTC-USD", name: "Bitcoin", class: "crypto", venue: "COINBASE", chartable: true },
+  { symbol: "ETH-USD", name: "Ethereum", class: "crypto", venue: "COINBASE", chartable: true },
+  { symbol: "NVDA", name: "NVIDIA", class: "equity", venue: "NASDAQ", chartable: true },
+  { symbol: "SPY", name: "S&P 500 ETF", class: "equity", venue: "NYSE", chartable: true },
+];
 
-export function Backtests({ onOpen }: Props) {
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [instruments, setInstruments] = useState<Instrument[]>([]);
-  const [running, setRunning] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [custom, setCustom] = useState(false);
-  const [symbols, setSymbols] = useState<string[]>(["BTC-USD", "ETH-USD"]);
-  const [strategies, setStrategies] = useState<string[]>(["momentum", "contrarian", "market_maker"]);
-  const [from, setFrom] = useState("2023-01-01");
+export function Backtests({
+  onOpen,
+  signedIn,
+  onSignIn,
+  onBuildAgent,
+}: {
+  onOpen: (id: string) => void;
+  signedIn: boolean;
+  onSignIn: () => void;
+  onBuildAgent: () => void;
+}) {
+  const [mine, setMine] = useState<SavedAgent[]>([]);
+  const [markets, setMarkets] = useState<Match[]>([SUGGESTED[0]!]);
+  const [chosenAgents, setChosenAgents] = useState<string[]>([]);
+  const [period, setPeriod] = useState("1y");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [runs, setRuns] = useState<Session[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useSearchHotkey(() => setSearchOpen(true));
 
   const refresh = useCallback(() => {
-    api.backtests(25).then(setSessions).catch((e) => setError(String(e.message ?? e)));
+    api.backtests(25).then(setRuns).catch(() => setRuns([]));
   }, []);
+  useEffect(refresh, [refresh]);
 
   useEffect(() => {
-    refresh();
-    api.instruments().then(setInstruments).catch(() => {});
-    const id = window.setInterval(refresh, 2500);
-    return () => window.clearInterval(id);
-  }, [refresh]);
+    if (!signedIn) {
+      setMine([]);
+      return;
+    }
+    api.myAgents().then(setMine).catch(() => setMine([]));
+  }, [signedIn]);
 
-  const submit = async (body: {
-    symbols: string[];
-    from: string;
-    interval: string;
-    agents: string[];
-  }, key: string) => {
-    setError(null);
-    setRunning(key);
+  // Anything still running is worth watching without a reload.
+  useEffect(() => {
+    if (!runs.some((r) => r.status === "queued" || r.status === "running")) return;
+    const timer = window.setInterval(refresh, 2500);
+    return () => window.clearInterval(timer);
+  }, [runs, refresh]);
+
+  const roster: Contender[] = useMemo(() => {
+    // Yours first: they are the reason for the page. The built-ins follow as
+    // the thing to measure against.
+    const authored = mine
+      .filter((a) => a.kind === "authored")
+      .map((a) => ({
+        key: `agent:${a.id}`,
+        label: a.name,
+        detail: "yours",
+        colour: "var(--amber)",
+        agentId: a.id,
+      }));
+    const builtIn = STRATEGIES.map((strategy) => {
+      const identity = identityFor(strategy);
+      return {
+        key: `strategy:${strategy}`,
+        label: strategy.replace("_", " "),
+        detail: identity.tagline,
+        colour: identity.color,
+        strategy,
+      };
+    });
+    return [...authored, ...builtIn];
+  }, [mine]);
+
+  // Default to something runnable: your newest agent against momentum, or the
+  // two built-ins if you have not written one yet.
+  //
+  // `touched` rather than "is the selection empty": the roster arrives in two
+  // stages, built-ins first and your agents after the fetch, so a default set
+  // on the first pass would stick and a signed-in user would find the
+  // built-ins selected and their own agent ignored.
+  const [touched, setTouched] = useState(false);
+  useEffect(() => {
+    if (touched) return;
+    const yours = roster.find((c) => c.agentId !== undefined);
+    setChosenAgents(
+      yours ? [yours.key, "strategy:momentum"] : ["strategy:momentum", "strategy:contrarian"],
+    );
+  }, [roster, touched]);
+
+  const toggleAgent = (key: string) => {
+    setTouched(true);
+    setChosenAgents((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+    );
+  };
+
+  const removeMarket = (symbol: string) =>
+    setMarkets((prev) => (prev.length > 1 ? prev.filter((m) => m.symbol !== symbol) : prev));
+
+  const run = async () => {
+    setProblem(null);
+    const spec = PERIODS.find((p) => p.key === period) ?? PERIODS[1]!;
+    const to = new Date();
+    const from = new Date();
+    if (spec.months) from.setMonth(from.getMonth() - spec.months);
+    else from.setFullYear(from.getFullYear() - spec.years);
+
+    const agents = chosenAgents
+      .map((key) => roster.find((c) => c.key === key))
+      .filter((c): c is Contender => c !== undefined)
+      .map((c) =>
+        c.agentId !== undefined
+          ? { agent_id: c.agentId }
+          : { name: c.strategy!, strategy: c.strategy! },
+      );
+
+    if (agents.length === 0) {
+      setProblem("Pick at least one agent to run.");
+      return;
+    }
+
+    setBusy(true);
     try {
       const session = await api.submitBacktest({
-        symbols: body.symbols,
-        interval: body.interval,
-        from: body.from,
+        symbols: markets.map((m) => m.symbol),
+        interval: spec.interval,
+        from: from.toISOString().slice(0, 10),
+        to: to.toISOString().slice(0, 10),
         starting_cash: 100_000,
-        warmup_bars: 40,
+        agents,
+        // The deterministic core, not a model call per bar: a five-year daily
+        // run is over a thousand decisions per agent, and metering that
+        // against somebody's key would make testing your own work expensive.
         llm_every_n: 0,
-        agents: body.agents.map((s) => ({ name: s, strategy: s })),
       });
-      setSessions((prev) => [session, ...prev]);
+      refresh();
+      onOpen(session.id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setProblem(e instanceof Error ? e.message : String(e));
     } finally {
-      setRunning(null);
+      setBusy(false);
     }
   };
 
-  const toggle = (list: string[], value: string, set: (next: string[]) => void) =>
-    set(list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
+  const runnableAgents = chosenAgents.length;
 
   return (
-    <div style={{ overflowY: "auto", flexGrow: 1 }}>
-      <div style={{ padding: "26px 26px 0", maxWidth: 1120 }}>
-        <h2 className="serif" style={{ fontSize: 26, margin: 0 }}>
-          Replay the agents against history
-        </h2>
-        <p style={{ fontSize: 13.5, color: "var(--ink-dim)", lineHeight: 1.6, marginTop: 10, maxWidth: "62ch" }}>
-          The same agents, the same engine, the same costs — run over years of real prices in a few
-          seconds. Buy-and-hold runs alongside as the bar to clear.
+    <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+      <div style={{ maxWidth: 1000, margin: "0 auto", padding: "28px 26px 60px" }}>
+        <h1 className="serif" style={{ fontSize: 32, margin: "0 0 8px", lineHeight: 1.15 }}>
+          Test an agent against history
+        </h1>
+        <p style={{ margin: "0 0 26px", color: "var(--ink-dim)", fontSize: 14, maxWidth: 640, lineHeight: 1.6 }}>
+          The same engine the live arena uses, with the same spread, fees and market impact — over
+          years of real prices in a few seconds. Buy-and-hold runs alongside as the bar to clear.
         </p>
-      </div>
 
-      {/* presets */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(270px, 100%), 1fr))",
-          gap: 1,
-          background: "var(--rule-soft)",
-          margin: "24px 26px 0",
-          border: "1px solid var(--rule-soft)",
-        }}
-      >
-        {PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            onClick={() => submit({ ...preset, agents: ["momentum", "contrarian", "market_maker"] }, preset.id)}
-            disabled={running !== null}
-            style={{
-              textAlign: "left",
-              padding: "18px 20px",
-              background: "var(--ground)",
-              cursor: running ? "wait" : "pointer",
-              minHeight: 128,
-              display: "flex",
-              flexDirection: "column",
-              gap: 7,
-            }}
-          >
-            <span style={{ fontSize: 14.5, fontWeight: 600 }}>{preset.title}</span>
-            <span style={{ fontSize: 12, color: "var(--ink-dim)", lineHeight: 1.5, flexGrow: 1 }}>
-              {preset.blurb}
-            </span>
-            <span
-              className="label"
-              style={{ color: running === preset.id ? "var(--ink-dim)" : "var(--amber)" }}
-            >
-              {running === preset.id ? "starting…" : "run it →"}
-            </span>
-          </button>
-        ))}
-      </div>
+        <Step n={1} title="Who trades">
+          {!signedIn ? (
+            <Prompt>
+              <button onClick={onSignIn} style={{ color: "var(--amber)" }}>Sign in</button> to test
+              your own agents. The built-ins below work without an account.
+            </Prompt>
+          ) : mine.filter((a) => a.kind === "authored").length === 0 ? (
+            <Prompt>
+              You have not written an agent yet.{" "}
+              <button onClick={onBuildAgent} style={{ color: "var(--amber)" }}>
+                Describe one in plain English
+              </button>{" "}
+              and it will appear here.
+            </Prompt>
+          ) : null}
 
-      {/* custom */}
-      <div style={{ padding: "16px 26px 0" }}>
-        <button onClick={() => setCustom((v) => !v)} className="label" style={{ color: "var(--ink-dim)" }}>
-          {custom ? "− hide" : "+ choose markets and agents yourself"}
-        </button>
-
-        {custom && (
-          <div style={{ marginTop: 16, display: "flex", flexWrap: "wrap", gap: 28, alignItems: "flex-end" }}>
-            <Field label="markets">
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {instruments.map((inst) => (
-                  <Chip
-                    key={inst.symbol}
-                    active={symbols.includes(inst.symbol)}
-                    onClick={() => toggle(symbols, inst.symbol, setSymbols)}
-                  >
-                    {inst.symbol}
-                  </Chip>
-                ))}
-              </div>
-            </Field>
-
-            <Field label="agents">
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {STRATEGIES.map((s) => (
-                  <Chip key={s} active={strategies.includes(s)} onClick={() => toggle(strategies, s, setStrategies)}>
-                    <span style={{ color: strategies.includes(s) ? identityFor(s).color : undefined }}>
-                      {s.replace("_", " ")}
-                    </span>
-                  </Chip>
-                ))}
-              </div>
-            </Field>
-
-            <Field label="starting from">
-              <input
-                value={from}
-                onChange={(e) => setFrom(e.target.value)}
-                className="num"
-                style={{
-                  background: "var(--ground-inset)",
-                  border: "1px solid var(--rule)",
-                  color: "var(--ink)",
-                  padding: "7px 10px",
-                  fontSize: 13,
-                  width: 130,
-                }}
-              />
-            </Field>
-
-            <button
-              onClick={() => submit({ symbols, from, interval: "1d", agents: strategies }, "custom")}
-              disabled={running !== null || symbols.length === 0 || strategies.length === 0}
-              style={{
-                padding: "9px 20px",
-                background: symbols.length && strategies.length ? "var(--amber)" : "var(--rule)",
-                color: symbols.length && strategies.length ? "var(--ground)" : "var(--ink-faint)",
-                fontWeight: 600,
-                fontSize: 11.5,
-                letterSpacing: "0.08em",
-                textTransform: "uppercase",
-              }}
-            >
-              {running === "custom" ? "starting…" : "run"}
-            </button>
-          </div>
-        )}
-
-        {error && (
-          <div
-            style={{
-              marginTop: 16,
-              padding: "10px 12px",
-              background: "var(--red-wash)",
-              borderLeft: "2px solid var(--red)",
-              fontSize: 12.5,
-              color: "var(--ink-muted)",
-              maxWidth: "70ch",
-            }}
-          >
-            {error}
-          </div>
-        )}
-      </div>
-
-      {/* history */}
-      <div style={{ padding: "34px 26px 40px" }}>
-        <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 14 }}>
-          <span className="serif" style={{ fontSize: 19 }}>
-            Finished runs
-          </span>
-          <span className="label">newest first</span>
-        </div>
-
-        {sessions.length === 0 ? (
-          <div style={{ color: "var(--ink-dim)", fontSize: 12.5 }}>
-            Nothing yet — pick one above and it will appear here in a few seconds.
-          </div>
-        ) : (
-          sessions.map((session) => {
-            const done = session.status === "done";
-            return (
-              <button
-                key={session.id}
-                onClick={() => done && onOpen(session.id)}
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "minmax(0, 1fr) 200px 120px 90px",
-                  alignItems: "center",
-                  gap: 14,
-                  width: "100%",
-                  textAlign: "left",
-                  padding: "14px 0",
-                  borderBottom: "1px solid var(--rule-soft)",
-                  cursor: done ? "pointer" : "default",
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>{session.symbols.join(" · ") || "—"}</div>
-                  <div className="num" style={{ fontSize: 10, color: "var(--ink-faint)", marginTop: 3 }}>
-                    ${session.starting_cash.toLocaleString("en-US")} each
-                  </div>
-                </div>
-
-                <div>
-                  {session.status === "running" ? (
-                    <>
-                      <div style={{ height: 3, background: "var(--rule)" }}>
-                        <div
-                          style={{
-                            width: `${Math.round(session.progress * 100)}%`,
-                            height: 3,
-                            background: "var(--amber)",
-                            transition: "width 400ms linear",
-                          }}
-                        />
-                      </div>
-                      <div className="num" style={{ fontSize: 10, color: "var(--ink-dim)", marginTop: 5 }}>
-                        replaying · {Math.round(session.progress * 100)}%
-                      </div>
-                    </>
-                  ) : (
-                    <span
-                      style={{
-                        fontSize: 9,
-                        letterSpacing: "0.1em",
-                        padding: "3px 7px",
-                        color: done ? "var(--green)" : session.status === "failed" ? "var(--red)" : "var(--ink-dim)",
-                        border: `1px solid ${done ? "#2d4f3f" : session.status === "failed" ? "#55302a" : "var(--rule)"}`,
-                      }}
-                    >
-                      {done ? "READY" : session.status.toUpperCase()}
+          <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
+            {roster.map((c) => {
+              const on = chosenAgents.includes(c.key);
+              return (
+                <button
+                  key={c.key}
+                  onClick={() => toggleAgent(c.key)}
+                  title={c.detail}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 7,
+                    padding: "6px 12px",
+                    borderRadius: 4,
+                    border: `1px solid ${on ? c.colour : "var(--rule)"}`,
+                    background: on ? "var(--ground-inset)" : "transparent",
+                    fontSize: 12.5,
+                    color: on ? "var(--ink)" : "var(--ink-dim)",
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 7, height: 7, borderRadius: "50%",
+                      background: on ? c.colour : "var(--rule)",
+                    }}
+                  />
+                  {c.label}
+                  {c.agentId !== undefined && (
+                    <span className="label" style={{ color: "var(--amber)", fontSize: 9 }}>
+                      yours
                     </span>
                   )}
-                </div>
+                </button>
+              );
+            })}
+          </div>
+        </Step>
 
-                <div className="num" style={{ fontSize: 11, color: "var(--ink-dim)" }}>
-                  {relativeTime(new Date(session.created_at).getTime() * 1_000_000)}
-                </div>
+        <Step n={2} title="What they trade">
+          <div style={{ display: "flex", gap: 7, flexWrap: "wrap", alignItems: "center" }}>
+            {markets.map((m) => (
+              <span
+                key={m.symbol}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "6px 10px",
+                  borderRadius: 4,
+                  border: "1px solid var(--rule)",
+                  background: "var(--ground-raised)",
+                  fontSize: 12.5,
+                }}
+              >
+                <span className="num" style={{ color: "var(--ink)" }}>{m.symbol}</span>
+                {markets.length > 1 && (
+                  <button
+                    onClick={() => removeMarket(m.symbol)}
+                    aria-label={`Remove ${m.symbol}`}
+                    style={{ color: "var(--ink-faint)", fontSize: 13, lineHeight: 1 }}
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            ))}
+            <button
+              onClick={() => setSearchOpen(true)}
+              style={{
+                padding: "6px 12px",
+                borderRadius: 4,
+                border: "1px dashed var(--rule)",
+                color: "var(--ink-dim)",
+                fontSize: 12.5,
+              }}
+            >
+              + any market
+            </button>
+          </div>
+          <p style={{ margin: "8px 0 0", fontSize: 11.5, color: "var(--ink-faint)" }}>
+            Every Coinbase pair and every listed stock. Prediction markets have no bar history, so
+            they cannot be backtested.
+          </p>
+        </Step>
 
-                <div style={{ textAlign: "right", fontSize: 12, color: done ? "var(--amber)" : "var(--ink-faint)" }}>
-                  {done ? "see results →" : session.error ? "failed" : ""}
-                </div>
+        <Step n={3} title="Over how long">
+          <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+            {PERIODS.map((p) => (
+              <button
+                key={p.key}
+                onClick={() => setPeriod(p.key)}
+                style={{
+                  fontSize: 12,
+                  padding: "5px 13px",
+                  borderRadius: 4,
+                  fontFamily: "var(--mono)",
+                  color: period === p.key ? "var(--ground)" : "var(--ink-dim)",
+                  background: period === p.key ? "var(--amber)" : "transparent",
+                  border: `1px solid ${period === p.key ? "var(--amber)" : "var(--rule)"}`,
+                }}
+              >
+                {p.label}
               </button>
-            );
-          })
+            ))}
+          </div>
+          <p style={{ margin: "8px 0 0", fontSize: 11.5, color: "var(--ink-faint)" }}>
+            {PERIODS.find((p) => p.key === period)?.interval === "1h"
+              ? "Hourly bars — finer, and only available for a few months back."
+              : "Daily bars, which is what history reaches back years at."}
+          </p>
+        </Step>
+
+        {problem && (
+          <div
+            role="status"
+            style={{
+              margin: "0 0 16px",
+              padding: "10px 13px",
+              borderRadius: 5,
+              fontSize: 12.5,
+              background: "var(--red-wash)",
+              color: "var(--red)",
+            }}
+          >
+            {problem}
+          </div>
         )}
+
+        <button
+          onClick={run}
+          disabled={busy || runnableAgents === 0}
+          style={{
+            background: runnableAgents > 0 && !busy ? "var(--amber)" : "var(--ground-inset)",
+            color: runnableAgents > 0 && !busy ? "var(--ground)" : "var(--ink-faint)",
+            border: "none",
+            borderRadius: 5,
+            padding: "11px 24px",
+            fontSize: 14,
+            fontWeight: 500,
+          }}
+        >
+          {busy
+            ? "Starting…"
+            : `Run ${runnableAgents} ${runnableAgents === 1 ? "agent" : "agents"} on ${markets
+                .map((m) => m.symbol)
+                .join(", ")}`}
+        </button>
+
+        {runs.length > 0 && <History runs={runs} onOpen={onOpen} />}
+      </div>
+
+      <InstrumentSearch
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onPick={(match) => {
+          if (!match.chartable) {
+            setProblem(`${match.symbol} is a prediction market — those have no bar history to test against.`);
+            return;
+          }
+          setMarkets((prev) =>
+            prev.some((m) => m.symbol === match.symbol) ? prev : [...prev, match].slice(0, 8),
+          );
+        }}
+      />
+    </div>
+  );
+}
+
+function History({ runs, onOpen }: { runs: Session[]; onOpen: (id: string) => void }) {
+  return (
+    <div style={{ marginTop: 36 }}>
+      <h2 className="label" style={{ color: "var(--ink-label)", margin: "0 0 10px" }}>
+        Earlier runs
+      </h2>
+      <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+        {runs.map((r) => {
+          const done = r.status === "done";
+          return (
+            <button
+              key={r.id}
+              onClick={() => done && onOpen(r.id)}
+              disabled={!done}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                padding: "9px 13px",
+                background: "var(--ground-raised)",
+                fontSize: 12.5,
+                textAlign: "left",
+                flexWrap: "wrap",
+                opacity: done ? 1 : 0.65,
+              }}
+            >
+              <span className="num" style={{ color: "var(--ink)", flex: "1 1 180px", minWidth: 0 }}>
+                {(r.symbols ?? []).join(" · ") || "—"}
+              </span>
+              <Status status={r.status} error={r.error} />
+              <span className="num" style={{ fontSize: 11, color: "var(--ink-faint)" }}>
+                {relativeTime(new Date(r.created_at).getTime() * 1e6)}
+              </span>
+              {done && (
+                <span style={{ color: "var(--amber)", fontSize: 11.5 }}>see results →</span>
+              )}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Status({ status, error }: { status: string; error?: string }) {
+  const colour =
+    status === "done" ? "var(--green)" : status === "failed" ? "var(--red)" : "var(--ink-dim)";
   return (
-    <div>
-      <div className="label" style={{ marginBottom: 8 }}>
-        {label}
-      </div>
+    <span
+      className="label"
+      title={error || undefined}
+      style={{ color: colour, border: `1px solid ${colour}`, borderRadius: 3, padding: "1px 6px", fontSize: 9 }}
+    >
+      {status === "done" ? "ready" : status}
+    </span>
+  );
+}
+
+function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
+  return (
+    <section style={{ marginBottom: 26 }}>
+      <h2 style={{ display: "flex", alignItems: "baseline", gap: 10, margin: "0 0 10px" }}>
+        <span className="num" style={{ fontSize: 11, color: "var(--ink-faint)" }}>{n}</span>
+        <span className="serif" style={{ fontSize: 19, color: "var(--ink)" }}>{title}</span>
+      </h2>
       {children}
-    </div>
+    </section>
   );
 }
 
-function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+function Prompt({ children }: { children: React.ReactNode }) {
   return (
-    <button
-      onClick={onClick}
-      className="num"
+    <div
       style={{
-        fontSize: 11,
-        padding: "5px 10px",
-        border: `1px solid ${active ? "var(--amber)" : "var(--rule)"}`,
-        color: active ? "var(--amber)" : "var(--ink-dim)",
-        background: active ? "var(--amber-wash)" : "transparent",
+        marginBottom: 10,
+        padding: "9px 12px",
+        borderLeft: "2px solid var(--amber)",
+        background: "var(--ground-raised)",
+        fontSize: 12.5,
+        color: "var(--ink-muted)",
+        lineHeight: 1.6,
       }}
     >
       {children}
-    </button>
+    </div>
   );
 }

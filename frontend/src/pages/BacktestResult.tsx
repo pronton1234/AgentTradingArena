@@ -44,27 +44,49 @@ export function BacktestResult({ id, onBack }: Props) {
   const [priceBars, setPriceBars] = useState<CandleSet | null>(null);
   const [xray, setXray] = useState<{ fill: Fill; event?: ReasoningEvent } | null>(null);
 
+  // A run submitted a moment ago has no result yet. Polling here rather than
+  // making the caller wait means "run" can navigate straight to the page that
+  // will show the answer, instead of parking on a spinner and then moving.
+  const [status, setStatus] = useState<string>("");
+
   useEffect(() => {
     let cancelled = false;
-    setResult(null);
-    setError(null);
-    api
-      .backtestResult(id)
-      .then((r) => {
+    let timer = 0;
+
+    const poll = async () => {
+      try {
+        const session = await api.backtest(id);
+        if (cancelled) return;
+        setStatus(session.status);
+        if (session.status === "failed") {
+          setError(session.error || "the run failed");
+          return;
+        }
+        if (session.status !== "done") {
+          timer = window.setTimeout(poll, 1500);
+          return;
+        }
+        const r = await api.backtestResult(id);
         if (cancelled) return;
         setResult(r);
         setFocus(r.agents[0]?.agent_name ?? null);
         setPriceSymbol(r.symbols[0] ?? null);
-        // A backtest over a year of daily bars should be charted in daily
-        // bars: matching the run's own resolution is the only way a trade
-        // lands on the bar that caused it.
         setPriceInterval(intervalOf(r.interval));
-      })
-      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      }
+    };
+
+    setResult(null);
+    setError(null);
+    setStatus("");
+    poll();
     return () => {
       cancelled = true;
+      if (timer) window.clearTimeout(timer);
     };
   }, [id]);
+
 
   useEffect(() => {
     if (!result || !priceSymbol) return;
@@ -159,8 +181,19 @@ export function BacktestResult({ id, onBack }: Props) {
 
   const focused = result?.agents.find((a) => a.agent_name === focus) ?? result?.agents[0];
 
-  if (error) return <Notice title="Cannot show this backtest" body={error} />;
-  if (!result) return <Notice title="Loading" body="Fetching the result…" />;
+  if (error) return <Notice title="That run did not finish" body={error} />;
+  if (!result) {
+    // Distinguish "still running" from "fetching a finished one": a run that
+    // takes twenty seconds looks broken if the page just says "loading".
+    return status === "queued" || status === "running" ? (
+      <Notice
+        title="Running…"
+        body="Replaying every bar through the same engine the live arena uses. This usually takes a few seconds."
+      />
+    ) : (
+      <Notice title="Loading" body="Fetching the result…" />
+    );
+  }
 
   const beat = result.agents.filter((a) => a.metrics.total_return > result.baseline.metrics.total_return);
 

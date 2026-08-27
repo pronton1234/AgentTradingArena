@@ -215,7 +215,14 @@ export function App() {
           <Author signedIn={me.signed_in} onSignIn={() => setShowSignIn(true)} />
         </Suspense>
       )}
-      {view.name === "backtests" && <Backtests onOpen={(id) => setView({ name: "result", id })} />}
+      {view.name === "backtests" && (
+        <Backtests
+          onOpen={(id) => setView({ name: "result", id })}
+          signedIn={me.signed_in}
+          onSignIn={() => setShowSignIn(true)}
+          onBuildAgent={() => setView({ name: "build" })}
+        />
+      )}
       {view.name === "result" && (
         <BacktestResult id={view.id} onBack={() => setView({ name: "backtests" })} />
       )}
