@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { SignIn } from "./components/SignIn";
 import { Backtests } from "./pages/Backtests";
 import { Docs } from "./pages/Docs";
+import { DEFAULT_SLUG } from "./docs/nav";
 import { Ladder } from "./pages/Ladder";
 import { BacktestResult } from "./pages/BacktestResult";
 import { Landing } from "./pages/Landing";
@@ -26,7 +27,7 @@ type View =
   | { name: "arena" }
   | { name: "build" }
   | { name: "ladder" }
-  | { name: "docs" }
+  | { name: "docs"; page: string }
   | { name: "duel"; id: string }
   | { name: "backtests" }
   | { name: "result"; id: string };
@@ -128,7 +129,10 @@ export function App() {
             >
               Ladder
             </NavButton>
-            <NavButton active={view.name === "docs"} onClick={() => setView({ name: "docs" })}>
+            <NavButton
+              active={view.name === "docs"}
+              onClick={() => setView({ name: "docs", page: DEFAULT_SLUG })}
+            >
               Docs
             </NavButton>
             <NavButton
@@ -196,7 +200,14 @@ export function App() {
         />
       )}
       {view.name === "arena" && <LiveArena />}
-      {view.name === "docs" && <Docs onBuildAgent={() => setView({ name: "build" })} />}
+      {view.name === "docs" && (
+        <Docs
+          slug={view.page}
+          onNavigate={(page) => setView({ name: "docs", page })}
+          onBuildAgent={() => setView({ name: "build" })}
+          onBacktest={() => setView({ name: "backtests" })}
+        />
+      )}
       {view.name === "ladder" && (
         <Ladder
           signedIn={me.signed_in}
@@ -299,7 +310,11 @@ function parseHash(hash: string): View {
   if (clean === "backtests") return { name: "backtests" };
   if (clean === "build") return { name: "build" };
   if (clean === "ladder") return { name: "ladder" };
-  if (clean === "docs") return { name: "docs" };
+  if (clean.startsWith("docs/")) {
+    const page = clean.slice("docs/".length);
+    if (page) return { name: "docs", page };
+  }
+  if (clean === "docs") return { name: "docs", page: DEFAULT_SLUG };
   if (clean.startsWith("duels/")) {
     const id = clean.slice("duels/".length);
     if (id) return { name: "duel", id };
@@ -319,7 +334,7 @@ function toHash(view: View): string {
     case "ladder":
       return "#/ladder";
     case "docs":
-      return "#/docs";
+      return `#/docs/${view.page}`;
     case "duel":
       return `#/duels/${view.id}`;
     case "backtests":
