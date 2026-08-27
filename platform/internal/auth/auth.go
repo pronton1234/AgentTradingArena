@@ -166,6 +166,20 @@ func constantTimeEqual(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
+// CanEmail reports whether a sign-in link will actually be delivered.
+//
+// Without a mail provider the link is printed to the server log, which is
+// useful in development and useless to a visitor: they are told to check their
+// inbox and nothing ever arrives. The front end asks so it can offer the
+// methods that work rather than the ones that are merely implemented.
+func (s *Service) CanEmail() bool {
+	if s == nil {
+		return false
+	}
+	_, logOnly := s.mailer.(LogMailer)
+	return s.mailer != nil && !logOnly
+}
+
 func (s *Service) UserFromRequest(r *http.Request) (*model.User, bool) {
 	cookie, err := r.Cookie(SessionCookie)
 	if err != nil || cookie.Value == "" {

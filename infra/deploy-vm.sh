@@ -83,6 +83,8 @@ put_secret kalshi-api-key-id "${KALSHI_API_KEY_ID:-}"
 # Optional. Absent, the site offers only the emailed sign-in link and charges
 # nobody — both are coherent ways to run this, so a missing value is skipped
 # rather than treated as a misconfiguration.
+put_secret resend-api-key "${RESEND_API_KEY:-}"
+put_secret arena-mail-from "${ARENA_MAIL_FROM:-}"
 put_secret google-client-id "${GOOGLE_CLIENT_ID:-}"
 put_secret google-client-secret "${GOOGLE_CLIENT_SECRET:-}"
 put_secret stripe-secret-key "${STRIPE_SECRET_KEY:-}"

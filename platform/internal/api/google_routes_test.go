@@ -52,8 +52,10 @@ func TestAuthMethodsReflectsConfiguration(t *testing.T) {
 			if body.Google != tc.want {
 				t.Errorf("google = %v, want %v", body.Google, tc.want)
 			}
-			if !body.Email {
-				t.Error("the emailed link should always be offered")
+			// Email is offered only when a link would actually arrive. This
+			// harness has no mail provider, so it must not be.
+			if body.Email {
+				t.Error("offered an emailed link with no way to send one")
 			}
 		})
 	}

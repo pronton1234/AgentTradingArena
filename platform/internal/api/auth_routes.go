@@ -123,7 +123,10 @@ func (s *Server) isHTTPS(r *http.Request) bool {
 // that is our fault rather than theirs.
 func (s *Server) authMethods(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"email":  true,
+		// Not "is it implemented" but "will a link actually arrive". A
+		// deployment with no mail provider prints the link to its own log,
+		// which does the visitor no good at all.
+		"email":  s.Auth.CanEmail(),
 		"google": s.Google.Configured(),
 	})
 }

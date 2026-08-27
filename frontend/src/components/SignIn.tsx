@@ -22,12 +22,17 @@ export function SignIn({ onClose }: Props) {
   const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [message, setMessage] = useState("");
   const [google, setGoogle] = useState(false);
+  // Whether an emailed link would actually arrive, not whether the code exists.
+  const [emailWorks, setEmailWorks] = useState(true);
 
   useEffect(() => {
     const abort = new AbortController();
     fetch("/api/auth/methods", { signal: abort.signal })
       .then((r) => r.json())
-      .then((m: { google?: boolean }) => setGoogle(Boolean(m.google)))
+      .then((m: { google?: boolean; email?: boolean }) => {
+        setGoogle(Boolean(m.google));
+        setEmailWorks(m.email !== false);
+      })
       .catch(() => {});
     return () => abort.abort();
   }, []);
@@ -110,25 +115,33 @@ export function SignIn({ onClose }: Props) {
               <GoogleMark />
               Continue with Google
             </a>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                margin: "18px 0 0",
-                color: "var(--ink-faint)",
-                fontSize: 11,
-                letterSpacing: "0.08em",
-              }}
-            >
-              <span style={{ flex: 1, height: 1, background: "var(--rule-soft)" }} />
-              OR
-              <span style={{ flex: 1, height: 1, background: "var(--rule-soft)" }} />
-            </div>
+            {emailWorks && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                  margin: "18px 0 0",
+                  color: "var(--ink-faint)",
+                  fontSize: 11,
+                  letterSpacing: "0.08em",
+                }}
+              >
+                <span style={{ flex: 1, height: 1, background: "var(--rule-soft)" }} />
+                OR
+                <span style={{ flex: 1, height: 1, background: "var(--rule-soft)" }} />
+              </div>
+            )}
           </>
         )}
 
-        {state === "sent" ? (
+        {!emailWorks && !google && (
+          <div style={{ marginTop: 18, fontSize: 13, color: "var(--ink-muted)", lineHeight: 1.6 }}>
+            Signing in is not configured on this deployment yet.
+          </div>
+        )}
+
+        {emailWorks && state === "sent" ? (
           <div
             style={{
               marginTop: 20,
@@ -142,7 +155,7 @@ export function SignIn({ onClose }: Props) {
           >
             {message}
           </div>
-        ) : (
+        ) : emailWorks ? (
           <form onSubmit={submit} style={{ marginTop: google ? 16 : 20 }}>
             <input
               type="email"
@@ -181,7 +194,7 @@ export function SignIn({ onClose }: Props) {
               <div style={{ marginTop: 12, fontSize: 12.5, color: "var(--red)" }}>{message}</div>
             )}
           </form>
-        )}
+        ) : null}
 
         <button
           onClick={onClose}

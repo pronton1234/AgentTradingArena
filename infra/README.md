@@ -67,6 +67,24 @@ Two are generated on first deploy and then left alone:
 - `arena-sandbox-token` — the shared secret the sandbox presents when brokering
   a model call. Safe to rotate; do both services together.
 
+### Sending sign-in emails
+
+Without `RESEND_API_KEY` the platform prints the sign-in link to its own log
+instead of sending it. That is right for local work and wrong in production: a
+visitor is told to check their inbox and nothing ever arrives. The site now
+reports this honestly — with no mail provider the "email me a link" form is not
+offered at all, and Google becomes the only way in.
+
+Get a key from [resend.com](https://resend.com) (the free tier is generous), then:
+
+```
+RESEND_API_KEY=re_...
+ARENA_MAIL_FROM=Agent Trading Arena <hello@your-domain>
+```
+
+The `from` address must be on a domain verified with Resend. Their sandbox
+sender works for testing without verifying anything.
+
 ### Signing in with Google
 
 Optional. Without `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` the site offers

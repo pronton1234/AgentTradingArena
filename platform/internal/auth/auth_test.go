@@ -231,3 +231,25 @@ func TestTokensAreUnique(t *testing.T) {
 }
 
 var _ = time.Now
+
+// A deployment with no mail provider prints the sign-in link to its own log.
+// That is useful in development and useless to a visitor, who is told to check
+// an inbox nothing will arrive in — so the front end has to be able to ask.
+func TestCanEmailIsAboutDeliveryNotImplementation(t *testing.T) {
+	var nilService *Service
+	if nilService.CanEmail() {
+		t.Error("a nil service claimed it could send mail")
+	}
+
+	_, _, st := newService(t)
+	logOnly := New(st, LogMailer{Log: newQuietLogger()}, "https://arena.example", newQuietLogger())
+	if logOnly.CanEmail() {
+		t.Error("a log-only mailer claimed it could send mail")
+	}
+
+	real := New(st, NewResendMailer("re_test", "arena@example.com"),
+		"https://arena.example", newQuietLogger())
+	if !real.CanEmail() {
+		t.Error("a configured mailer said it could not send")
+	}
+}
