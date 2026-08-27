@@ -21,9 +21,9 @@ import (
 // places an order anywhere outside its own simulator; this is a price source
 // and nothing more.
 type Coinbase struct {
-	URL     string
-	Pairs   []string
-	Log     *slog.Logger
+	URL   string
+	Pairs []string
+	Log   *slog.Logger
 	// Volume accumulates between arena ticks and resets when read, so the fill
 	// model's participation cap sees the volume of the interval rather than the
 	// exchange's 24-hour figure.

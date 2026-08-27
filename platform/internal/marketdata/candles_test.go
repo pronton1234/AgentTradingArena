@@ -289,3 +289,48 @@ func yahooChartFixture(n int, endUnix, step int64) string {
 		strings.Join(ts, ","), strings.Join(o, ","), strings.Join(h, ","),
 		strings.Join(l, ","), strings.Join(c, ","), strings.Join(v, ","))
 }
+
+func TestASymbolTheCatalogHasNeverSeenIsClassifiedNotRefused(t *testing.T) {
+	// The catalog holds whatever the live arena is running — four instruments.
+	// Search reaches every Coinbase pair and every listed stock. Refusing
+	// anything outside the catalog meant somebody could find QCOM, chart it,
+	// press run, and be told it does not exist.
+	cases := map[string]model.AssetClass{
+		"QCOM":             model.ClassEquity,
+		"BRK.B":            model.ClassEquity,
+		"PEPE-USD":         model.ClassCrypto,
+		"ETH-BTC":          model.ClassCrypto,
+		"SOL-USDT":         model.ClassCrypto,
+		"KXPRESNOMD-28-GN": model.ClassEvent,
+	}
+	for symbol, want := range cases {
+		if got := InferClass(symbol); got != want {
+			t.Errorf("InferClass(%q) = %q, want %q", symbol, got, want)
+		}
+	}
+}
+
+func TestTheCatalogPrefersWhatItKnowsOverAGuess(t *testing.T) {
+	// A guess is a fallback, not an override: an instrument the arena is
+	// actually running has a class we know for certain.
+	c := NewCatalog()
+	c.Add(model.Instrument{Symbol: "WEIRD-USD", Class: model.ClassEquity})
+	class, err := c.ClassOf("WEIRD-USD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if class != string(model.ClassEquity) {
+		t.Fatalf("class = %q; the catalog's own answer should win", class)
+	}
+}
+
+func TestAnUnknownSymbolNoLongerErrors(t *testing.T) {
+	c := NewCatalog()
+	class, err := c.ClassOf("QCOM")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if class != string(model.ClassEquity) {
+		t.Fatalf("class = %q", class)
+	}
+}

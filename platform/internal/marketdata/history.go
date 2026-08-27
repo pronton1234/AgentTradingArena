@@ -75,15 +75,21 @@ func (h *History) ResolveHistory(ctx context.Context, symbol, interval string) (
 		return path, class, nil
 	}
 
-	inst, _ := h.Catalog.Get(symbol)
+	// The class resolved above, not a second catalog lookup: an unknown symbol
+	// has no catalog entry, so re-reading it here produced an empty class and
+	// "no historical source configured for  markets".
+	instClass := model.AssetClass(class)
+	if inst, ok := h.Catalog.Get(symbol); ok {
+		instClass = inst.Class
+	}
 	var fetchErr error
-	switch inst.Class {
+	switch instClass {
 	case model.ClassCrypto:
 		fetchErr = h.fetchCrypto(ctx, symbol, interval, path)
 	case model.ClassEquity:
 		fetchErr = h.fetchEquity(ctx, symbol, interval, path)
 	default:
-		fetchErr = fmt.Errorf("no historical source configured for %s markets", inst.Class)
+		fetchErr = fmt.Errorf("no historical source configured for %s markets", instClass)
 	}
 
 	if fetchErr != nil {

@@ -162,6 +162,25 @@ export const api = {
     );
   },
 
+  /**
+   * Bars between two exact moments.
+   *
+   * A backtest result needs the window it actually covered, not a named range
+   * anchored to today — otherwise the trades fall outside the chart.
+   */
+  candlesBetween(
+    symbol: string,
+    interval: CandleInterval,
+    fromNs: number,
+    toNs: number,
+    signal?: AbortSignal,
+  ): Promise<CandleSet> {
+    return get<CandleSet>(
+      `/api/candles/${encodeURIComponent(symbol)}?interval=${interval}&from=${fromNs}&to=${toNs}`,
+      signal,
+    );
+  },
+
   /** Find something to trade, across crypto, stocks and prediction markets. */
   searchInstruments(term: string, signal?: AbortSignal): Promise<{ matches: Match[] }> {
     return get(`/api/search?q=${encodeURIComponent(term)}`, signal);

@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -212,7 +211,11 @@ func (c *Candles) GetWithClass(ctx context.Context, symbol string, hint model.As
 	// is classified from the caller's hint or from its shape.
 	inst, known := c.Catalog.Get(symbol)
 	if !known {
-		inst = model.Instrument{Symbol: symbol, Class: classOf(symbol, hint)}
+		cls := hint
+		if cls == "" {
+			cls = InferClass(symbol)
+		}
+		inst = model.Instrument{Symbol: symbol, Class: cls}
 	}
 
 	// Clamp the request to what the provider will actually serve, and say so,
@@ -281,30 +284,6 @@ func (c *Candles) GetWithClass(ctx context.Context, symbol string, hint model.As
 	}
 	c.mu.Unlock()
 	return set, nil
-}
-
-// classOf works out what kind of instrument a symbol is.
-//
-// The hint wins when the caller has one — it came from a search result, which
-// knew. Otherwise: a Coinbase pair is BASE-QUOTE against a known fiat or
-// stablecoin, a Kalshi ticker starts with KX, and anything else is treated as
-// a stock, which is the case where being wrong is cheapest (the provider
-// simply reports no such symbol).
-func classOf(symbol string, hint model.AssetClass) model.AssetClass {
-	if hint != "" {
-		return hint
-	}
-	upper := strings.ToUpper(symbol)
-	if strings.HasPrefix(upper, "KX") {
-		return model.ClassEvent
-	}
-	if i := strings.LastIndex(upper, "-"); i > 0 {
-		switch upper[i+1:] {
-		case "USD", "USDC", "USDT", "EUR", "GBP", "BTC", "ETH", "DAI":
-			return model.ClassCrypto
-		}
-	}
-	return model.ClassEquity
 }
 
 // trim drops anything outside the window and sorts oldest first.

@@ -7,10 +7,15 @@
  * strategy that does not is the common one; both should be obvious at a glance.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
-import type { AgentResult, BacktestResult as Result } from "../api/types";
+import type {
+  AgentResult, BacktestResult as Result, CandleInterval, CandleSet, Fill, ReasoningEvent,
+} from "../api/types";
+import { AgentXray } from "../components/AgentXray";
+import { CandleChart, type TradeMarker } from "../components/CandleChart";
 import { Chart, type Series } from "../components/Chart";
+import { ChartControls } from "../components/ChartControls";
 import { MetricTile } from "../components/MetricTile";
 import { TradeLog } from "../components/TradeLog";
 import { ReasoningFeed } from "../components/ReasoningFeed";
@@ -29,6 +34,16 @@ export function BacktestResult({ id, onBack }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
 
+  // The market the agents actually traded, alongside what it did to them.
+  //
+  // A backtest used to show only equity curves, which answer "how much" and
+  // never "why" — the trades and the prices that provoked them were the whole
+  // story and were nowhere on the page.
+  const [priceSymbol, setPriceSymbol] = useState<string | null>(null);
+  const [priceInterval, setPriceInterval] = useState<CandleInterval>("1d");
+  const [priceBars, setPriceBars] = useState<CandleSet | null>(null);
+  const [xray, setXray] = useState<{ fill: Fill; event?: ReasoningEvent } | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     setResult(null);
@@ -39,6 +54,11 @@ export function BacktestResult({ id, onBack }: Props) {
         if (cancelled) return;
         setResult(r);
         setFocus(r.agents[0]?.agent_name ?? null);
+        setPriceSymbol(r.symbols[0] ?? null);
+        // A backtest over a year of daily bars should be charted in daily
+        // bars: matching the run's own resolution is the only way a trade
+        // lands on the bar that caused it.
+        setPriceInterval(intervalOf(r.interval));
       })
       .catch((e) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
     return () => {
@@ -46,9 +66,49 @@ export function BacktestResult({ id, onBack }: Props) {
     };
   }, [id]);
 
+  useEffect(() => {
+    if (!result || !priceSymbol) return;
+    const abort = new AbortController();
+    // Bounded by the run's own window, not a named range: the chart has to
+    // cover exactly what was traded or the markers fall outside it.
+    api
+      .candlesBetween(priceSymbol, priceInterval, result.from_ts, result.to_ts, abort.signal)
+      .then((set) => { if (!abort.signal.aborted) setPriceBars(set); })
+      .catch(() => { if (!abort.signal.aborted) setPriceBars(null); });
+    return () => abort.abort();
+  }, [result, priceSymbol, priceInterval]);
+
   const ranked = useMemo(() => {
     if (!result) return [];
     return [...result.agents].sort((a, b) => b.metrics.total_return - a.metrics.total_return);
+  }, [result]);
+
+  const priceMarkers: TradeMarker[] = useMemo(() => {
+    if (!result || !priceSymbol) return [];
+    // One agent at a time. Ninety markers from three agents on one chart is a
+    // smear; the focused agent's trades are the ones being read.
+    const agent = result.agents.find((a) => a.agent_name === focus) ?? result.agents[0];
+    if (!agent) return [];
+    return agent.fills
+      .filter((f) => f.symbol === priceSymbol)
+      .map((f) => ({
+        ts: f.ts,
+        price: f.price,
+        side: (f.side === "buy" ? "buy" : "sell") as "buy" | "sell",
+        agentId: agent.agent_id,
+        agentName: agent.agent_name,
+        colour: identityFor(agent.strategy).color,
+        detail: { ...f, agent_id: agent.agent_id },
+      }));
+  }, [result, focus, priceSymbol]);
+
+  const openXray = useCallback((marker: TradeMarker) => {
+    const fill = marker.detail as Fill;
+    const agent = result?.agents.find((a) => a.agent_id === fill.agent_id);
+    const event = (agent?.reasoning ?? [])
+      .filter((e) => e.ts <= fill.ts + 1e9)
+      .sort((a, b) => Math.abs(a.ts - fill.ts) - Math.abs(b.ts - fill.ts))[0];
+    setXray({ fill, event });
   }, [result]);
 
   const equitySeries: Series[] = useMemo(() => {
@@ -220,6 +280,65 @@ export function BacktestResult({ id, onBack }: Props) {
         />
       </div>
 
+      {/* the market itself, and where this agent traded it */}
+      <div style={{ borderTop: "1px solid var(--rule)" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "baseline",
+            gap: 12,
+            padding: "18px 24px 8px",
+            flexWrap: "wrap",
+          }}
+        >
+          <span className="serif" style={{ fontSize: 17 }}>
+            The market
+          </span>
+          <span className="label">
+            every trade {focus ?? "this agent"} made, on the bar that caused it — click one
+          </span>
+          <span style={{ flex: 1 }} />
+          {result.symbols.length > 1 && (
+            <div style={{ display: "flex", gap: 1 }}>
+              {result.symbols.map((sym) => (
+                <button
+                  key={sym}
+                  onClick={() => setPriceSymbol(sym)}
+                  style={{
+                    fontSize: 11,
+                    padding: "3px 9px",
+                    borderRadius: 3,
+                    fontFamily: "var(--mono)",
+                    color: sym === priceSymbol ? "var(--ground)" : "var(--ink-dim)",
+                    background: sym === priceSymbol ? "var(--amber)" : "transparent",
+                  }}
+                >
+                  {sym}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <ChartControls
+          interval={priceInterval}
+          range="max"
+          available={priceBars?.available ?? []}
+          onInterval={setPriceInterval}
+          // The window is fixed to the run: changing it would show bars the
+          // agents never saw.
+          onRange={() => {}}
+        />
+
+        <CandleChart
+          bars={priceBars?.bars ?? []}
+          markers={priceMarkers}
+          onMarkerClick={openXray}
+          height={340}
+          emptyMessage={`No bars available for ${priceSymbol ?? "this symbol"} over the tested window.`}
+        />
+      </div>
+
       {/* drawdown + results table */}
       <div style={{ display: "grid", gridTemplateColumns: "minmax(320px, 400px) minmax(0, 1fr)" }}>
         <div style={{ padding: "20px 24px", borderRight: "1px solid var(--rule)" }}>
@@ -315,6 +434,8 @@ export function BacktestResult({ id, onBack }: Props) {
           )}
         </div>
       </div>
+
+      {xray && <AgentXray fill={xray.fill} event={xray.event} onClose={() => setXray(null)} />}
     </div>
   );
 }
@@ -485,6 +606,17 @@ function Stat({ label, value, bar, color }: { label: string; value: string; bar?
 /** The x-position where an agent's equity stopped changing, i.e. where it was
  *  halted. Inferred rather than stored, because the equity curve is the record
  *  of what actually happened. */
+/** The chart resolution that matches the run's own bars. */
+function intervalOf(runInterval: string): CandleInterval {
+  switch (runInterval) {
+    case "1m": return "1m";
+    case "5m": return "5m";
+    case "15m": return "15m";
+    case "1h": return "1h";
+    default: return "1d";
+  }
+}
+
 function findHaltPoint(agent: AgentResult): number | undefined {
   const curve = agent.equity_curve;
   if (curve.length < 3) return undefined;
