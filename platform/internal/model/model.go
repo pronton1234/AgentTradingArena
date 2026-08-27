@@ -388,3 +388,41 @@ type DuelOutcome struct {
 	FromTs  int64
 	ToTs    int64
 }
+
+// LiveRunStatus is where a live run has got to.
+type LiveRunStatus string
+
+const (
+	LiveRunning LiveRunStatus = "running"
+	// Stopped by its owner.
+	LiveStopped LiveRunStatus = "stopped"
+	// Reached the seven-day limit on its own.
+	LiveExpired LiveRunStatus = "expired"
+	// Died. The reason is on the record.
+	LiveFailed LiveRunStatus = "failed"
+)
+
+// LiveRun is one person's agent trading real prices with paper money.
+//
+// Bounded on purpose. A live run costs a machine doing work continuously —
+// a sandboxed decision every tick, for days — so it has an owner, an expiry,
+// and a tick rate the owner chose to match what their strategy actually needs.
+type LiveRun struct {
+	ID           string   `json:"id"`
+	OwnerUserID  int64    `json:"-"`
+	AgentID      int64    `json:"agent_id"`
+	AgentName    string   `json:"agent_name"`
+	Symbols      []string `json:"symbols"`
+	StartingCash float64  `json:"starting_cash"`
+	// How long between decisions.
+	TickSeconds int           `json:"tick_seconds"`
+	Status      LiveRunStatus `json:"status"`
+	// Whether it appears on the public arena alongside the built-in agents.
+	// Off by default: a losing agent is nobody else's business unless its
+	// owner says so.
+	Public    bool       `json:"public"`
+	Error     string     `json:"error,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	StoppedAt *time.Time `json:"stopped_at,omitempty"`
+}

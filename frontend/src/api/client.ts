@@ -25,6 +25,8 @@ import type {
   Billing,
   BuildTurn,
   EventMarket,
+  LiveRun,
+  LiveRunList,
 } from "./types";
 
 export class ApiError extends Error {
@@ -131,6 +133,30 @@ export const api = {
    */
   eventMarket: (ticker: string, signal?: AbortSignal) =>
     get<EventMarket>(`/api/events/${encodeURIComponent(ticker)}`, signal),
+
+  // --- live runs -------------------------------------------------------------
+
+  /** Your agents trading live, and how many you may have at once. */
+  liveRuns: (signal?: AbortSignal) => get<LiveRunList>("/api/live-runs", signal),
+
+  /** Put an agent to work on real prices. */
+  startLiveRun(body: {
+    agent_id: number;
+    symbols: string[];
+    starting_cash: number;
+    tick_seconds: number;
+    public: boolean;
+  }): Promise<LiveRun> {
+    return post<LiveRun>("/api/live-runs", body);
+  },
+
+  stopLiveRun: (id: string) =>
+    post<{ stopped: boolean }>(`/api/live-runs/${encodeURIComponent(id)}/stop`, {}),
+
+  setLiveRunPublic: (id: string, isPublic: boolean) =>
+    post<{ public: boolean }>(`/api/live-runs/${encodeURIComponent(id)}/visibility`, {
+      public: isPublic,
+    }),
 
   /** Plans, and where the caller currently stands against them. */
   billing: (signal?: AbortSignal) => get<Billing>("/api/billing/plans", signal),

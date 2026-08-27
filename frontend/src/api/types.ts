@@ -583,3 +583,27 @@ export interface EventOutcome {
   yes_ask: number;
   volume: number;
 }
+
+/** One of your agents trading real prices with paper money. */
+export interface LiveRun {
+  id: string;
+  agent_id: number;
+  agent_name: string;
+  symbols: string[];
+  starting_cash: number;
+  /** How long between decisions. */
+  tick_seconds: number;
+  status: "running" | "stopped" | "expired" | "failed";
+  /** Whether it appears on the public arena. Off unless the owner says so. */
+  public: boolean;
+  error?: string;
+  created_at: string;
+  expires_at: string;
+  stopped_at?: string;
+}
+
+export interface LiveRunList {
+  runs: LiveRun[];
+  /** How many may run at once on this account. */
+  limit: number;
+}

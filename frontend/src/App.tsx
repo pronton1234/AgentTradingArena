@@ -7,6 +7,7 @@ import { Ladder } from "./pages/Ladder";
 import { BacktestResult } from "./pages/BacktestResult";
 import { Landing } from "./pages/Landing";
 import { Pricing } from "./pages/Pricing";
+import { LiveRuns } from "./pages/LiveRuns";
 import { LiveArena } from "./pages/LiveArena";
 
 const GITHUB_URL = "https://github.com/pronton1234/agent-trading-arena";
@@ -32,6 +33,7 @@ type View =
   | { name: "duel"; id: string }
   | { name: "backtests" }
   | { name: "pricing" }
+  | { name: "liveruns" }
   | { name: "result"; id: string };
 
 interface Me {
@@ -160,6 +162,12 @@ export function App() {
             >
               Backtest
             </NavButton>
+            <NavButton
+              active={view.name === "liveruns"}
+              onClick={() => setView({ name: "liveruns" })}
+            >
+              My agents
+            </NavButton>
             <NavButton active={view.name === "pricing"} onClick={() => setView({ name: "pricing" })}>
               Plans
             </NavButton>
@@ -223,6 +231,14 @@ export function App() {
       {view.name === "arena" && <LiveArena />}
       {view.name === "pricing" && (
         <Pricing signedIn={me.signed_in} onSignIn={() => setShowSignIn(true)} />
+      )}
+      {view.name === "liveruns" && (
+        <LiveRuns
+          signedIn={me.signed_in}
+          onSignIn={() => setShowSignIn(true)}
+          onSeePlans={() => setView({ name: "pricing" })}
+          onBuildAgent={() => setView({ name: "build" })}
+        />
       )}
       {view.name === "docs" && (
         <Docs
@@ -338,6 +354,7 @@ function parseHash(hash: string): View {
   }
   if (clean === "backtests") return { name: "backtests" };
   if (clean === "pricing" || clean === "plans") return { name: "pricing" };
+  if (clean === "my-agents" || clean === "liveruns") return { name: "liveruns" };
   if (clean === "build") return { name: "build" };
   if (clean === "ladder") return { name: "ladder" };
   if (clean.startsWith("docs/")) {
@@ -371,6 +388,8 @@ function toHash(view: View): string {
       return "#/backtests";
     case "pricing":
       return "#/pricing";
+    case "liveruns":
+      return "#/my-agents";
     case "result":
       return `#/backtests/${view.id}`;
   }

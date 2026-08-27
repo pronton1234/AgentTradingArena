@@ -102,6 +102,24 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_queue ON sessions(kind, status, created_at);
 
+CREATE TABLE IF NOT EXISTS live_runs (
+  id            TEXT PRIMARY KEY,
+  owner_user_id INTEGER NOT NULL,
+  agent_id      INTEGER NOT NULL,
+  agent_name    TEXT NOT NULL DEFAULT '',
+  symbols       TEXT NOT NULL DEFAULT '[]',
+  starting_cash REAL NOT NULL,
+  tick_seconds  INTEGER NOT NULL,
+  status        TEXT NOT NULL,
+  public        INTEGER NOT NULL DEFAULT 0,
+  error         TEXT NOT NULL DEFAULT '',
+  created_at    INTEGER NOT NULL,
+  expires_at    INTEGER NOT NULL,
+  stopped_at    INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_live_owner ON live_runs(owner_user_id, status);
+CREATE INDEX IF NOT EXISTS idx_live_status ON live_runs(status, expires_at);
+
 CREATE TABLE IF NOT EXISTS fills (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   session_id   TEXT NOT NULL,

@@ -20,10 +20,12 @@ import (
 	"github.com/pronton1234/agent-trading-arena/platform/internal/arena"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/auth"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/billing"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/calendar"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/config"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/duel"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/engineproc"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/jobs"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/liverun"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/llmbroker"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/marketdata"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/model"
@@ -229,6 +231,38 @@ func run() error {
 		kalshiFeed.WarmSearchIndex(ctx)
 	}
 
+	// Live runs: somebody's own agent on real prices, with paper money.
+	//
+	// Needs both an engine to price fills and a sandbox to run the code in.
+	// Without either it is simply unavailable, which the API reports plainly
+	// rather than failing per request.
+	var liveRuns *liverun.Service
+	if runner.Available() == nil && cfg.SandboxURL != "" {
+		liveRuns = liverun.New(st, liverun.Options{
+			EnginePath:      cfg.EnginePath,
+			SandboxURL:      cfg.SandboxURL,
+			DecisionTimeout: cfg.SandboxTimeout,
+			Catalog:         catalog,
+			Calendar:        calendar.NewRegistry(),
+			Log:             log,
+			// Feeds are built per run rather than shared. A feed is a stateful
+			// subscription: two arenas reading one would each see roughly half
+			// the ticks, and neither would know it.
+			NewFeeds: func(symbols []string) ([]marketdata.Feed, []model.Instrument, error) {
+				return buildLiveFeeds(symbols, catalog, kalshiFeed, cfg, log)
+			},
+		})
+		// Runs cannot survive a restart — their engine process died with the
+		// platform — so the record is corrected rather than left claiming they
+		// are still going, which would count against their owners forever.
+		if err := liveRuns.Reconcile(ctx); err != nil {
+			log.Warn("could not reconcile live runs after restart", "err", err)
+		}
+		log.Info("live agent runs enabled", "max_concurrent", liverun.MaxConcurrent)
+	} else {
+		log.Info("live agent runs disabled (needs an engine and a sandbox)")
+	}
+
 	srv := &api.Server{
 		Store:        st,
 		Queue:        queue,
@@ -244,6 +278,7 @@ func run() error {
 		Google:       google,
 		Billing:      billingService,
 		Kalshi:       kalshiFeed,
+		LiveRuns:     liveRuns,
 		Broker:       broker,
 		SecretBox:    secretBox,
 		SandboxToken: cfg.SandboxToken,
@@ -423,4 +458,54 @@ func levelFromEnv() slog.Level {
 	default:
 		return slog.LevelInfo
 	}
+}
+
+// buildLiveFeeds assembles the market data one live run needs.
+//
+// Split by asset class because each venue has its own transport: Coinbase
+// pushes over a websocket, equities are polled, and prediction markets need a
+// signed client. A run that names symbols across all three gets all three.
+func buildLiveFeeds(
+	symbols []string,
+	catalog *marketdata.Catalog,
+	kalshi *marketdata.Kalshi,
+	cfg config.Config,
+	log *slog.Logger,
+) ([]marketdata.Feed, []model.Instrument, error) {
+	var crypto, equity []string
+	var instruments []model.Instrument
+
+	for _, symbol := range symbols {
+		inst, ok := catalog.Get(symbol)
+		if !ok {
+			// Not in the catalogue: classify it the way the chart does, so a
+			// symbol found through search is still runnable.
+			inst = model.Instrument{Symbol: symbol, Class: marketdata.InferClass(symbol)}
+		}
+		switch inst.Class {
+		case model.ClassCrypto:
+			crypto = append(crypto, symbol)
+		case model.ClassEquity:
+			equity = append(equity, symbol)
+		case model.ClassEvent:
+			if kalshi == nil {
+				return nil, nil, fmt.Errorf("%s is a prediction market, which this deployment cannot follow live", symbol)
+			}
+		default:
+			return nil, nil, fmt.Errorf("%s is not a market this can follow live", symbol)
+		}
+		instruments = append(instruments, inst)
+	}
+
+	var feeds []marketdata.Feed
+	if len(crypto) > 0 {
+		feeds = append(feeds, marketdata.NewCoinbase(cfg.CoinbaseWSURL, crypto, log))
+	}
+	if len(equity) > 0 {
+		feeds = append(feeds, marketdata.NewEquities(cfg.EquityQuoteBaseURL, equity, log))
+	}
+	if len(feeds) == 0 {
+		return nil, nil, fmt.Errorf("none of those markets can be followed live")
+	}
+	return feeds, instruments, nil
 }

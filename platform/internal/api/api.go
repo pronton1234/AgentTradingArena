@@ -22,6 +22,7 @@ import (
 	"github.com/pronton1234/agent-trading-arena/platform/internal/billing"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/duel"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/jobs"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/liverun"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/llmbroker"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/marketdata"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/model"
@@ -59,6 +60,9 @@ type Server struct {
 	// Prediction markets, for the endpoint that describes one. Nil where no
 	// Kalshi credentials are configured.
 	Kalshi *marketdata.Kalshi
+	// Live runs: somebody's own agent trading real prices with paper money.
+	// Nil where there is no engine or no sandbox to run code in.
+	LiveRuns *liverun.Service
 
 	// Model brokering. Nil for a deployment that does not let agents call a
 	// model at all, which is a coherent way to run this and the default when no
@@ -100,6 +104,7 @@ func (s *Server) Routes() http.Handler {
 
 	s.registerAuthRoutes(mux)
 	s.registerBillingRoutes(mux)
+	s.registerLiveRunRoutes(mux)
 	s.registerAuthoringRoutes(mux)
 	s.registerLLMRoutes(mux)
 	s.registerDuelRoutes(mux)

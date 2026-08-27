@@ -143,7 +143,7 @@ func (a *Arena) recordOutcome(ctx context.Context, c *Competitor, failed bool) {
 		Thesis: "disqualified", Explanation: reason, DecidedBy: "platform",
 		Actions: []string{}, Rejections: []string{reason},
 	}
-	a.hub.Publish("reasoning", event)
+	a.publish("reasoning", event)
 	_ = a.store.AppendReasoning(ctx, []model.ReasoningEvent{event})
 }
 

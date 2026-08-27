@@ -20,6 +20,16 @@ import (
 var ErrNotFound = errors.New("not found")
 
 type Store interface {
+	// Live runs: one person's agent trading real prices with paper money.
+	CreateLiveRun(ctx context.Context, r *model.LiveRun) error
+	GetLiveRun(ctx context.Context, id string) (*model.LiveRun, error)
+	ListLiveRunsForUser(ctx context.Context, userID int64, limit int) ([]model.LiveRun, error)
+	ListPublicLiveRuns(ctx context.Context, limit int) ([]model.LiveRun, error)
+	ListRunningLiveRuns(ctx context.Context) ([]model.LiveRun, error)
+	CountRunningLiveRunsForUser(ctx context.Context, userID int64) (int, error)
+	FinishLiveRun(ctx context.Context, id string, status model.LiveRunStatus, reason string) error
+	SetLiveRunPublic(ctx context.Context, id string, public bool) error
+
 	// Accounts
 	UpsertUserByEmail(ctx context.Context, email string) (*model.User, error)
 	GetUser(ctx context.Context, id int64) (*model.User, error)

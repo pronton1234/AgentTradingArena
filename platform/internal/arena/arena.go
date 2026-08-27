@@ -155,11 +155,24 @@ func New(
 	}
 }
 
-func (a *Arena) SetHostedClient(c agents.Client)        { a.hostedClient = c }
-func (a *Arena) AddFeed(f marketdata.Feed)              { a.feeds = append(a.feeds, f) }
-func (a *Arena) AddInstrument(i model.Instrument)       { a.instruments = append(a.instruments, i) }
-func (a *Arena) AddCompetitor(c *Competitor)            { a.competitors = append(a.competitors, c) }
-func (a *Arena) SessionID() string                      { return a.opts.SessionID }
+// publish sends to the websocket hub, when there is one.
+//
+// A private live run has no hub: it is one person's agent, and its reasoning
+// and fills have no business on the public arena's topics. Making this a no-op
+// rather than requiring a hub means "nobody is watching" is an ordinary state
+// instead of a nil dereference.
+func (a *Arena) publish(topic string, v any) {
+	if a.hub == nil {
+		return
+	}
+	a.hub.Publish(topic, v)
+}
+
+func (a *Arena) SetHostedClient(c agents.Client)  { a.hostedClient = c }
+func (a *Arena) AddFeed(f marketdata.Feed)        { a.feeds = append(a.feeds, f) }
+func (a *Arena) AddInstrument(i model.Instrument) { a.instruments = append(a.instruments, i) }
+func (a *Arena) AddCompetitor(c *Competitor)      { a.competitors = append(a.competitors, c) }
+func (a *Arena) SessionID() string                { return a.opts.SessionID }
 
 func (a *Arena) Running() bool {
 	a.mu.RLock()
@@ -326,7 +339,7 @@ func (a *Arena) ingest(t model.Tick) {
 	a.mu.Unlock()
 
 	a.bars.add(t)
-	a.hub.Publish(ws.TopicPrices+":"+t.Symbol, t)
+	a.publish(ws.TopicPrices+":"+t.Symbol, t)
 }
 
 // pushQuotes forwards the latest quote per symbol into the engine, reseeding
@@ -398,11 +411,11 @@ func (a *Arena) runRound(ctx context.Context) {
 
 	for _, i := range snap.Instruments {
 		if i.Book != nil {
-			a.hub.Publish(ws.TopicBook+":"+i.Symbol, i.Book)
+			a.publish(ws.TopicBook+":"+i.Symbol, i.Book)
 		}
 	}
 	if len(snap.Trades) > 0 {
-		a.hub.Publish(ws.TopicTrades, snap.Trades)
+		a.publish(ws.TopicTrades, snap.Trades)
 		a.persistTrades(ctx, snap.Trades)
 	}
 
@@ -620,7 +633,7 @@ done:
 		Actions:     actionLabels,
 		Rejections:  rejectionLabels,
 	}
-	a.hub.Publish(ws.TopicReasoning, event)
+	a.publish(ws.TopicReasoning, event)
 	if err := a.store.AppendReasoning(ctx, []model.ReasoningEvent{event}); err != nil {
 		a.log.Debug("could not persist reasoning", "err", err)
 	}
@@ -648,7 +661,7 @@ func (a *Arena) haltCompetitor(ctx context.Context, c *Competitor, reason string
 		Thesis: "halted", Explanation: reason, DecidedBy: "risk",
 		Actions: []string{}, Rejections: []string{reason},
 	}
-	a.hub.Publish(ws.TopicReasoning, event)
+	a.publish(ws.TopicReasoning, event)
 	_ = a.store.AppendReasoning(ctx, []model.ReasoningEvent{event})
 	_ = a.store.AppendEvent(ctx, a.opts.SessionID, time.Now().UnixNano(), "agent_halted",
 		mustJSON(map[string]any{"agent": c.Name, "reason": reason}))
@@ -764,7 +777,7 @@ func (a *Arena) Leaderboard() []model.LeaderboardRow {
 }
 
 func (a *Arena) publishLeaderboard(ctx context.Context) {
-	a.hub.Publish(ws.TopicLeaderboard, a.Leaderboard())
+	a.publish(ws.TopicLeaderboard, a.Leaderboard())
 }
 
 // Snapshot is the REST view of the arena right now.
