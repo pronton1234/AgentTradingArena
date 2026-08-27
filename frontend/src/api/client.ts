@@ -28,6 +28,7 @@ import type {
   LiveRun,
   LiveRunDetail,
   LiveRunList,
+  ModelKey,
 } from "./types";
 
 export class ApiError extends Error {
@@ -92,6 +93,23 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return (await response.json()) as T;
 }
 
+async function del<T>(path: string): Promise<T> {
+  const response = await fetch(path, { method: "DELETE" });
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    let upgrade: string | undefined;
+    try {
+      const parsed = (await response.json()) as { error?: string; upgrade?: string };
+      if (parsed.error) detail = parsed.error;
+      upgrade = parsed.upgrade;
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(detail, response.status, upgrade);
+  }
+  return (await response.json()) as T;
+}
+
 /**
  * Coerce a possibly-null array into an array.
  *
@@ -134,6 +152,20 @@ export const api = {
    */
   eventMarket: (ticker: string, signal?: AbortSignal) =>
     get<EventMarket>(`/api/events/${encodeURIComponent(ticker)}`, signal),
+
+  // --- model keys ------------------------------------------------------------
+
+  /** Which providers you have configured. Never the keys themselves. */
+  modelKeys: (signal?: AbortSignal) => get<ModelKey[]>("/api/me/model-keys", signal),
+
+  /** Store a provider key. Encrypted before it touches disk. */
+  putModelKey(body: { provider: string; key: string; base_url?: string; model?: string }) {
+    return post<ModelKey>("/api/me/model-keys", body);
+  },
+
+  deleteModelKey(provider: string): Promise<{ deleted: string }> {
+    return del<{ deleted: string }>(`/api/me/model-keys/${encodeURIComponent(provider)}`);
+  },
 
   // --- live runs -------------------------------------------------------------
 

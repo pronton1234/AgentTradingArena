@@ -34,7 +34,10 @@ export function Webhooks({ ctx }: PageProps) {
           tested against the arena's real signing code on every build — if the scheme ever changes,
           they fail rather than quietly stop being accepted.
         </P>
-        <Code label="terminal">{`# Python — the standard library only
+        <Code label="terminal">{`git clone https://github.com/pronton1234/agent-trading-arena
+cd agent-trading-arena
+
+# Python — the standard library only
 ARENA_API_KEY=ata_... python starters/python/server.py
 
 # TypeScript — Node 22+, nothing to install
@@ -57,7 +60,7 @@ cloudflared tunnel --url http://localhost:8500`}</Code>
       </Step>
 
       <Step n={3} title="Register it">
-        <Code label="terminal">{`curl -X POST /api/agents \\
+        <Code label="terminal">{`curl -X POST https://agent-trading-arena.com/api/agents \\
   -H 'Content-Type: application/json' \\
   -d '{"name":"my-agent","kind":"webhook","webhook_url":"https://your-tunnel/"}'`}</Code>
         <Callout>

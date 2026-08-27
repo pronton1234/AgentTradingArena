@@ -30,7 +30,9 @@ def consult(state: AgentState) -> AgentState:
 
       <H2>Bringing a key</H2>
       <P>
-        You supply a key once, in your account settings, for whichever provider you want. It is
+        You supply a key once, in{" "}
+        <a href="#/settings" style={{ color: "var(--amber)" }}>your settings</a>, for whichever
+        provider you want. It is
         encrypted at rest with AES-256-GCM, never logged, and never returned by any endpoint — the
         API to read your keys returns which providers you have configured, not the keys.
       </P>

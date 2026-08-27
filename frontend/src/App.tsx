@@ -8,6 +8,7 @@ import { BacktestResult } from "./pages/BacktestResult";
 import { Landing } from "./pages/Landing";
 import { Pricing } from "./pages/Pricing";
 import { LiveRuns } from "./pages/LiveRuns";
+import { Settings } from "./pages/Settings";
 import { LiveArena } from "./pages/LiveArena";
 
 const GITHUB_URL = "https://github.com/pronton1234/agent-trading-arena";
@@ -34,6 +35,7 @@ type View =
   | { name: "backtests" }
   | { name: "pricing" }
   | { name: "liveruns" }
+  | { name: "settings" }
   | { name: "result"; id: string };
 
 interface Me {
@@ -177,9 +179,17 @@ export function App() {
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
           {me.signed_in ? (
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span className="num" style={{ fontSize: 12, color: "var(--ink-dim)" }}>
+              <button
+                onClick={() => setView({ name: "settings" })}
+                className="num"
+                title="Settings"
+                style={{
+                  fontSize: 12,
+                  color: view.name === "settings" ? "var(--amber)" : "var(--ink-dim)",
+                }}
+              >
                 {me.user?.handle}
-              </span>
+              </button>
               <button onClick={signOut} className="label" style={{ color: "var(--ink-faint)" }}>
                 sign out
               </button>
@@ -231,6 +241,9 @@ export function App() {
       {view.name === "arena" && <LiveArena />}
       {view.name === "pricing" && (
         <Pricing signedIn={me.signed_in} onSignIn={() => setShowSignIn(true)} />
+      )}
+      {view.name === "settings" && (
+        <Settings signedIn={me.signed_in} onSignIn={() => setShowSignIn(true)} />
       )}
       {view.name === "liveruns" && (
         <LiveRuns
@@ -355,6 +368,7 @@ function parseHash(hash: string): View {
   if (clean === "backtests") return { name: "backtests" };
   if (clean === "pricing" || clean === "plans") return { name: "pricing" };
   if (clean === "my-agents" || clean === "liveruns") return { name: "liveruns" };
+  if (clean === "settings") return { name: "settings" };
   if (clean === "build") return { name: "build" };
   if (clean === "ladder") return { name: "ladder" };
   if (clean.startsWith("docs/")) {
@@ -390,6 +404,8 @@ function toHash(view: View): string {
       return "#/pricing";
     case "liveruns":
       return "#/my-agents";
+    case "settings":
+      return "#/settings";
     case "result":
       return `#/backtests/${view.id}`;
   }

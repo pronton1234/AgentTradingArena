@@ -618,3 +618,19 @@ export interface LiveRunList {
   /** How many may run at once on this account. */
   limit: number;
 }
+
+/**
+ * A provider key you have stored.
+ *
+ * The key itself never comes back — only enough to recognise which one it is.
+ */
+export interface ModelKey {
+  id: number;
+  provider: string;
+  /** Stable and non-reversible: "still the same key" without the key. */
+  fingerprint: string;
+  /** The last few characters, for telling two apart in a list. */
+  hint: string;
+  base_url?: string;
+  model?: string;
+}
