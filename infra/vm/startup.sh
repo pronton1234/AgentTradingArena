@@ -61,6 +61,12 @@ ARENA_MODEL_KEY_SECRET="$(fetch_secret arena-model-key-secret)"
 ARENA_SANDBOX_TOKEN="$(fetch_secret arena-sandbox-token)"
 KALSHI_API_KEY_ID="$(fetch_secret kalshi-api-key-id)"
 KALSHI_PRIVATE_KEY="$(fetch_secret kalshi-private-key)"
+GOOGLE_CLIENT_ID="$(fetch_secret google-client-id)"
+GOOGLE_CLIENT_SECRET="$(fetch_secret google-client-secret)"
+STRIPE_SECRET_KEY="$(fetch_secret stripe-secret-key)"
+STRIPE_WEBHOOK_SECRET="$(fetch_secret stripe-webhook-secret)"
+STRIPE_PRICE_PRO="$(fetch_secret stripe-price-pro)"
+STRIPE_PRICE_UNLIMITED="$(fetch_secret stripe-price-unlimited)"
 
 if [ -n "$KALSHI_PRIVATE_KEY" ]; then
   printf '%s' "$KALSHI_PRIVATE_KEY" > /etc/arena/kalshi_key.pem
@@ -88,6 +94,12 @@ ARENA_SANDBOX_TOKEN=${ARENA_SANDBOX_TOKEN}
 ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
 KALSHI_API_KEY_ID=${KALSHI_API_KEY_ID}
 KALSHI_PRIVATE_KEY_PATH=/etc/arena/kalshi_key.pem
+GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
+GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
+STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
+STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
+STRIPE_PRICE_PRO=${STRIPE_PRICE_PRO}
+STRIPE_PRICE_UNLIMITED=${STRIPE_PRICE_UNLIMITED}
 ENV
 
 cat > /etc/arena/agents.env <<ENV

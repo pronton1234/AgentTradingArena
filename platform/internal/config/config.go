@@ -87,6 +87,14 @@ type Config struct {
 	// end then offers only the emailed link.
 	GoogleClientID     string
 	GoogleClientSecret string
+
+	// Payments. Without a secret key there is nothing to sell, so every gate
+	// is open — a coherent way to run this, and the default everywhere but
+	// production.
+	StripeSecretKey      string
+	StripeWebhookSecret  string
+	StripePricePro       string
+	StripePriceUnlimited string
 }
 
 func Load() (Config, error) {
@@ -120,15 +128,19 @@ func Load() (Config, error) {
 		KalshiAPIKeyID:  env("KALSHI_API_KEY_ID", ""),
 		// Default outside the repository on purpose. A private key inside a git
 		// working tree is one `git add -A` away from being published.
-		KalshiPrivateKey:   env("KALSHI_PRIVATE_KEY_PATH", filepath.Join(home, ".config", "agent-trading-arena", "kalshi_key.pem")),
-		KalshiBaseURL:      env("KALSHI_BASE_URL", "https://api.elections.kalshi.com/trade-api/v2"),
-		EquityQuoteBaseURL: env("ARENA_EQUITY_QUOTE_URL", "https://query1.finance.yahoo.com"),
-		LLMEveryNTicks:     envInt("ARENA_LLM_EVERY_N_TICKS", 1),
-		PublicBaseURL:      env("ARENA_PUBLIC_URL", "http://localhost:8080"),
-		ResendAPIKey:       env("RESEND_API_KEY", ""),
-		MailFrom:           env("ARENA_MAIL_FROM", "Agent Trading Arena <onboarding@resend.dev>"),
-		GoogleClientID:     env("GOOGLE_CLIENT_ID", ""),
-		GoogleClientSecret: env("GOOGLE_CLIENT_SECRET", ""),
+		KalshiPrivateKey:     env("KALSHI_PRIVATE_KEY_PATH", filepath.Join(home, ".config", "agent-trading-arena", "kalshi_key.pem")),
+		KalshiBaseURL:        env("KALSHI_BASE_URL", "https://api.elections.kalshi.com/trade-api/v2"),
+		EquityQuoteBaseURL:   env("ARENA_EQUITY_QUOTE_URL", "https://query1.finance.yahoo.com"),
+		LLMEveryNTicks:       envInt("ARENA_LLM_EVERY_N_TICKS", 1),
+		PublicBaseURL:        env("ARENA_PUBLIC_URL", "http://localhost:8080"),
+		ResendAPIKey:         env("RESEND_API_KEY", ""),
+		MailFrom:             env("ARENA_MAIL_FROM", "Agent Trading Arena <onboarding@resend.dev>"),
+		GoogleClientID:       env("GOOGLE_CLIENT_ID", ""),
+		GoogleClientSecret:   env("GOOGLE_CLIENT_SECRET", ""),
+		StripeSecretKey:      env("STRIPE_SECRET_KEY", ""),
+		StripeWebhookSecret:  env("STRIPE_WEBHOOK_SECRET", ""),
+		StripePricePro:       env("STRIPE_PRICE_PRO", ""),
+		StripePriceUnlimited: env("STRIPE_PRICE_UNLIMITED", ""),
 	}
 
 	if c.MaxBacktestJobs < 1 {

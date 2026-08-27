@@ -13,7 +13,8 @@
 import { useCallback, useRef, useState } from "react";
 import { CodeEditor } from "../components/CodeEditor";
 import { GraphLegend, GraphView } from "../components/GraphView";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
+import { UpgradePrompt } from "../components/UpgradePrompt";
 import type { AgentVersion, AuthoredAgent, SavedAgent } from "../api/types";
 
 const EXAMPLES = [
@@ -77,7 +78,15 @@ type Status =
   | { kind: "error"; message: string }
   | { kind: "saved"; name: string };
 
-export function Author({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: () => void }) {
+export function Author({
+  signedIn,
+  onSignIn,
+  onSeePlans,
+}: {
+  signedIn: boolean;
+  onSignIn: () => void;
+  onSeePlans: () => void;
+}) {
   const [description, setDescription] = useState("");
   const [code, setCode] = useState("");
   const [result, setResult] = useState<AuthoredAgent | null>(null);
@@ -85,6 +94,7 @@ export function Author({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: ()
   const [agent, setAgent] = useState<SavedAgent | null>(null);
   const [versions, setVersions] = useState<AgentVersion[]>([]);
   const [name, setName] = useState("");
+  const [paywall, setPaywall] = useState<ApiError | null>(null);
 
   // Validation is only meaningful for the code as it stands now. A response
   // that arrives after the user has typed on is stale, and showing its error
@@ -98,6 +108,7 @@ export function Author({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: ()
     if (!description.trim() || busy) return;
     setStatus({ kind: "generating" });
     setResult(null);
+    setPaywall(null);
     try {
       const generated = await api.generateAgent(description.trim());
       setCode(generated.code);
@@ -105,7 +116,15 @@ export function Author({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: ()
       setStatus({ kind: "idle" });
       if (!name && generated.summary) setName(suggestName(generated.summary));
     } catch (err) {
-      setStatus({ kind: "error", message: message(err) });
+      // "Your plan does not include this" is an offer, not a failure. It gets
+      // its own presentation rather than the red text reserved for code that
+      // would not compile.
+      if (err instanceof ApiError && err.isPaywall) {
+        setPaywall(err);
+        setStatus({ kind: "idle" });
+      } else {
+        setStatus({ kind: "error", message: message(err) });
+      }
     }
   };
 
@@ -204,6 +223,13 @@ export function Author({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: ()
           disabled={busy}
         />
 
+        {paywall && (
+          <UpgradePrompt
+            error={paywall}
+            onUpgrade={paywall.upgrade === "free" ? onSignIn : onSeePlans}
+            onDismiss={() => setPaywall(null)}
+          />
+        )}
         {status.kind === "error" && <Banner tone="bad">{status.message}</Banner>}
         {status.kind === "saved" && (
           <Banner tone="good">

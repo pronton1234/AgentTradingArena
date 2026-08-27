@@ -175,6 +175,9 @@ type Session struct {
 	Config json.RawMessage `json:"config,omitempty"`
 	// The full BacktestResult, once complete.
 	Result json.RawMessage `json:"result,omitempty"`
+	// Whose run this is, for counting against a plan. Zero for the live arena
+	// and for anything queued before accounts existed.
+	OwnerUserID int64 `json:"-"`
 }
 
 // Fill is one execution, from one agent's point of view.
@@ -282,6 +285,19 @@ type User struct {
 	Handle    string    `json:"handle"`
 	CreatedAt time.Time `json:"created_at"`
 	LastSeen  time.Time `json:"last_seen"`
+
+	// What this account has paid for. "free" for everybody who has not.
+	Tier string `json:"tier"`
+	// Stripe's identifier for this person. Empty until they first check out,
+	// and kept afterwards even if they cancel — it is how a returning customer
+	// resumes rather than becoming a second customer with a second card.
+	StripeCustomerID string `json:"-"`
+	// Stripe's word for the subscription: active, past_due, canceled and so
+	// on. Stored rather than inferred so support questions have an answer.
+	SubscriptionStatus string `json:"subscription_status,omitempty"`
+	// When the paid period ends. A cancelled subscription keeps its tier until
+	// this passes: somebody who paid for the month gets the month.
+	SubscriptionEnds time.Time `json:"subscription_ends,omitempty"`
 }
 
 // LoginSession is a browser session, created after a magic link is used.

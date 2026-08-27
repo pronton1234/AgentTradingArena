@@ -31,19 +31,79 @@ func (s *SQLite) UpsertUserByEmail(ctx context.Context, email string) (*model.Us
 		email, handleFor(email), now.UnixNano(), now.UnixNano()); err != nil {
 		return nil, err
 	}
-	return scanUser(s.db.QueryRowContext(ctx,
-		`SELECT id, email, handle, created_at, last_seen FROM users WHERE email = ?`, email))
+	return scanUser(s.db.QueryRowContext(ctx, userColumns+` WHERE email = ?`, email))
 }
 
 func (s *SQLite) GetUser(ctx context.Context, id int64) (*model.User, error) {
-	return scanUser(s.db.QueryRowContext(ctx,
-		`SELECT id, email, handle, created_at, last_seen FROM users WHERE id = ?`, id))
+	return scanUser(s.db.QueryRowContext(ctx, userColumns+` WHERE id = ?`, id))
 }
+
+// UserByStripeCustomer finds the account behind a Stripe customer.
+//
+// This is how a webhook, which knows only Stripe's identifiers, reaches the
+// person it is about.
+func (s *SQLite) UserByStripeCustomer(ctx context.Context, customerID string) (*model.User, error) {
+	if customerID == "" {
+		return nil, ErrNotFound
+	}
+	return scanUser(s.db.QueryRowContext(ctx, userColumns+` WHERE stripe_customer_id = ?`, customerID))
+}
+
+// SetUserBilling records what Stripe says about an account.
+//
+// Everything here comes from a webhook or from a subscription we just read
+// back from Stripe. Nothing sets it from a browser request, because a tier the
+// client can name is a tier the client can grant itself.
+func (s *SQLite) SetUserBilling(ctx context.Context, userID int64, tier, customerID, status string, endsAt time.Time) error {
+	var ends int64
+	if !endsAt.IsZero() {
+		ends = endsAt.UnixNano()
+	}
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE users SET tier = ?, stripe_customer_id = ?, subscription_status = ?, subscription_ends = ?
+		 WHERE id = ?`,
+		tier, customerID, status, ends, userID)
+	return err
+}
+
+// CountBacktests counts a person's runs, optionally since a moment.
+//
+// A zero `since` counts the lifetime of the account, which is what the free
+// plan's single run is measured against.
+func (s *SQLite) CountBacktests(ctx context.Context, userID int64, since time.Time) (int, error) {
+	if userID == 0 {
+		return 0, nil
+	}
+	query := `SELECT COUNT(*) FROM sessions WHERE owner_user_id = ? AND kind = 'backtest'`
+	args := []any{userID}
+	if !since.IsZero() {
+		query += ` AND created_at >= ?`
+		args = append(args, since.UnixNano())
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, query, args...).Scan(&n)
+	return n, err
+}
+
+// CountAgentsForUser counts the agents somebody currently has.
+func (s *SQLite) CountAgentsForUser(ctx context.Context, userID int64) (int, error) {
+	if userID == 0 {
+		return 0, nil
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM agents WHERE owner_user_id = ? AND status != 'deleted'`, userID).Scan(&n)
+	return n, err
+}
+
+const userColumns = `SELECT id, email, handle, created_at, last_seen,
+	tier, stripe_customer_id, subscription_status, subscription_ends FROM users`
 
 func scanUser(row interface{ Scan(...any) error }) (*model.User, error) {
 	var u model.User
-	var created, seen int64
-	err := row.Scan(&u.ID, &u.Email, &u.Handle, &created, &seen)
+	var created, seen, ends int64
+	err := row.Scan(&u.ID, &u.Email, &u.Handle, &created, &seen,
+		&u.Tier, &u.StripeCustomerID, &u.SubscriptionStatus, &ends)
 	if err == sql.ErrNoRows {
 		return nil, ErrNotFound
 	}
@@ -52,6 +112,9 @@ func scanUser(row interface{ Scan(...any) error }) (*model.User, error) {
 	}
 	u.CreatedAt = time.Unix(0, created)
 	u.LastSeen = time.Unix(0, seen)
+	if ends > 0 {
+		u.SubscriptionEnds = time.Unix(0, ends)
+	}
 	return &u, nil
 }
 
@@ -150,7 +213,8 @@ func (s *SQLite) UserBySessionToken(ctx context.Context, tokenHash string) (*mod
 		return nil, ErrNotFound
 	}
 	user, err := scanUser(s.db.QueryRowContext(ctx,
-		`SELECT u.id, u.email, u.handle, u.created_at, u.last_seen
+		`SELECT u.id, u.email, u.handle, u.created_at, u.last_seen,
+		        u.tier, u.stripe_customer_id, u.subscription_status, u.subscription_ends
 		 FROM login_sessions s JOIN users u ON u.id = s.user_id
 		 WHERE s.token_hash = ? AND s.expires_at > ?`,
 		tokenHash, time.Now().UnixNano()))

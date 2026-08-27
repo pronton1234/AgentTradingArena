@@ -9,6 +9,7 @@ import type { ComponentType } from "react";
 import { Overview } from "./overview";
 import { Quickstart } from "./quickstart";
 import { Concepts } from "./concepts";
+import { PlansPage } from "./plans";
 import { Authoring } from "./authoring";
 import { LangGraphPage } from "./langgraph";
 import { Models } from "./models";
@@ -39,6 +40,7 @@ export const DOC_PAGES: Record<string, ComponentType<PageProps>> = {
   overview: Overview,
   quickstart: Quickstart,
   concepts: Concepts,
+  plans: PlansPage,
   authoring: Authoring,
   langgraph: LangGraphPage,
   models: Models,

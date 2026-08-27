@@ -74,6 +74,11 @@ type Request struct {
 	WarmupBars   int             `json:"warmup_bars,omitempty"`
 	LLMEveryN    uint64          `json:"llm_every_n,omitempty"`
 	FillModel    json.RawMessage `json:"fill_model,omitempty"`
+
+	// OwnerUserID is filled in by the handler from the session cookie, never
+	// from the body. It is what a plan's limits are counted against, so a
+	// caller who could name it could run on somebody else's allowance.
+	OwnerUserID int64 `json:"-"`
 }
 
 type RequestAgent struct {
@@ -204,6 +209,7 @@ func (q *Queue) Submit(ctx context.Context, req Request) (*model.Session, error)
 		Symbols:      req.Symbols,
 		StartingCash: req.StartingCash,
 		Config:       payload,
+		OwnerUserID:  req.OwnerUserID,
 	}
 	if err := q.store.CreateSession(ctx, sess); err != nil {
 		return nil, err

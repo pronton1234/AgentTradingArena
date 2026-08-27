@@ -99,6 +99,51 @@ For local work, add `http://localhost:8080` and
 `http://localhost:8080/api/auth/google/callback` to the same client, or make a
 second one.
 
+
+### Payments
+
+Optional. Without `STRIPE_SECRET_KEY` every plan limit is open — that is a
+deliberate position, not a broken install, and the platform logs
+`billing disabled — every plan limit is open` at boot so it is never a surprise.
+
+In the Stripe dashboard, create two recurring monthly prices and copy their
+IDs (they look like `price_1AbC...`):
+
+| Plan | Price |
+|---|---|
+| Pro | $12 / month |
+| Unlimited | $40 / month |
+
+Then add a webhook endpoint at
+`https://agent-trading-arena.com/api/billing/webhook`, subscribed to:
+
+- `checkout.session.completed`
+- `customer.subscription.created`
+- `customer.subscription.updated`
+- `customer.subscription.deleted`
+
+Copy its signing secret (`whsec_...`). Nothing a browser sends can move an
+account between tiers — only a correctly signed webhook can — so without this
+secret webhooks are refused outright rather than trusted.
+
+Put all four in `~/.config/agent-trading-arena/env` and redeploy:
+
+```
+STRIPE_SECRET_KEY=sk_live_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+STRIPE_PRICE_PRO=price_...
+STRIPE_PRICE_UNLIMITED=price_...
+```
+
+Test-mode keys work identically; use `stripe listen --forward-to
+localhost:8080/api/billing/webhook` to drive the flow locally, and note that
+the CLI prints its own signing secret which replaces the dashboard one while
+you are using it.
+
+Prices are named by ID, not by amount, so changing what a plan costs is done in
+Stripe — but the copy on the pricing page comes from `internal/billing/tiers.go`,
+so change both together or the page will advertise the old number.
+
 The consent screen needs the `email` scope and nothing else. That is not a
 sensitive scope, so the app does not need Google's verification review; leaving
 it in testing mode limits sign-in to the accounts you list as test users.

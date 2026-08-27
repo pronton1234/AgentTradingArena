@@ -80,6 +80,15 @@ if ! gcloud secrets describe arena-sandbox-token --project "$PROJECT_ID" >/dev/n
 fi
 put_secret anthropic-api-key "${ANTHROPIC_API_KEY:-}"
 put_secret kalshi-api-key-id "${KALSHI_API_KEY_ID:-}"
+# Optional. Absent, the site offers only the emailed sign-in link and charges
+# nobody — both are coherent ways to run this, so a missing value is skipped
+# rather than treated as a misconfiguration.
+put_secret google-client-id "${GOOGLE_CLIENT_ID:-}"
+put_secret google-client-secret "${GOOGLE_CLIENT_SECRET:-}"
+put_secret stripe-secret-key "${STRIPE_SECRET_KEY:-}"
+put_secret stripe-webhook-secret "${STRIPE_WEBHOOK_SECRET:-}"
+put_secret stripe-price-pro "${STRIPE_PRICE_PRO:-}"
+put_secret stripe-price-unlimited "${STRIPE_PRICE_UNLIMITED:-}"
 [ -f "${KALSHI_PRIVATE_KEY_PATH:-/nonexistent}" ] &&
   put_secret kalshi-private-key "$(cat "$KALSHI_PRIVATE_KEY_PATH")"
 

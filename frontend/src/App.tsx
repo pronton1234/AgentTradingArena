@@ -6,6 +6,7 @@ import { DEFAULT_SLUG } from "./docs/nav";
 import { Ladder } from "./pages/Ladder";
 import { BacktestResult } from "./pages/BacktestResult";
 import { Landing } from "./pages/Landing";
+import { Pricing } from "./pages/Pricing";
 import { LiveArena } from "./pages/LiveArena";
 
 const GITHUB_URL = "https://github.com/pronton1234/agent-trading-arena";
@@ -30,6 +31,7 @@ type View =
   | { name: "docs"; page: string }
   | { name: "duel"; id: string }
   | { name: "backtests" }
+  | { name: "pricing" }
   | { name: "result"; id: string };
 
 interface Me {
@@ -74,18 +76,30 @@ export function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const signin = params.get("signin");
-    if (!signin) return;
-    // Each outcome the callbacks can redirect with, said in a way that tells
+    const billing = params.get("billing");
+    if (!signin && !billing) return;
+
+    // Each outcome a callback can redirect with, said in a way that tells
     // somebody what to do next rather than what went wrong internally.
-    const outcomes: Record<string, string> = {
+    const signinOutcomes: Record<string, string> = {
       ok: "You're signed in.",
       expired: "That sign-in link had expired or had already been used. Try again.",
       cancelled: "Sign-in was cancelled. Nothing happened.",
       failed: "Google could not confirm that account. Try again, or use an emailed link.",
       unavailable: "Signing in with Google is not set up on this deployment.",
     };
-    setBanner(outcomes[signin] ?? outcomes.expired!);
-    if (signin === "ok") refreshMe();
+    // Stripe's own return. This says "thank you", not "you are on Pro": the
+    // plan arrives by webhook a moment later, and claiming the upgrade before
+    // it lands would occasionally be a lie.
+    const billingOutcomes: Record<string, string> = {
+      ok: "Thanks — your plan is being activated. It should show up within a few seconds.",
+      cancelled: "Checkout was cancelled. Nothing was charged.",
+    };
+
+    if (signin) setBanner(signinOutcomes[signin] ?? signinOutcomes.expired!);
+    else if (billing) setBanner(billingOutcomes[billing] ?? billingOutcomes.ok!);
+
+    if (signin === "ok" || billing === "ok") refreshMe();
     window.history.replaceState({}, "", window.location.pathname + window.location.hash);
     const timer = window.setTimeout(() => setBanner(null), 6000);
     return () => window.clearTimeout(timer);
@@ -146,6 +160,9 @@ export function App() {
             >
               Backtest
             </NavButton>
+            <NavButton active={view.name === "pricing"} onClick={() => setView({ name: "pricing" })}>
+              Plans
+            </NavButton>
           </nav>
         </div>
 
@@ -205,6 +222,9 @@ export function App() {
         />
       )}
       {view.name === "arena" && <LiveArena />}
+      {view.name === "pricing" && (
+        <Pricing signedIn={me.signed_in} onSignIn={() => setShowSignIn(true)} />
+      )}
       {view.name === "docs" && (
         <Docs
           slug={view.page}
@@ -228,7 +248,11 @@ export function App() {
       )}
       {view.name === "build" && (
         <Suspense fallback={<Loading>Opening the editor…</Loading>}>
-          <Author signedIn={me.signed_in} onSignIn={() => setShowSignIn(true)} />
+          <Author
+          signedIn={me.signed_in}
+          onSignIn={() => setShowSignIn(true)}
+          onSeePlans={() => setView({ name: "pricing" })}
+        />
         </Suspense>
       )}
       {view.name === "backtests" && (
@@ -237,6 +261,7 @@ export function App() {
           signedIn={me.signed_in}
           onSignIn={() => setShowSignIn(true)}
           onBuildAgent={() => setView({ name: "build" })}
+          onSeePlans={() => setView({ name: "pricing" })}
         />
       )}
       {view.name === "result" && (
@@ -313,6 +338,7 @@ function parseHash(hash: string): View {
     if (id) return { name: "result", id };
   }
   if (clean === "backtests") return { name: "backtests" };
+  if (clean === "pricing" || clean === "plans") return { name: "pricing" };
   if (clean === "build") return { name: "build" };
   if (clean === "ladder") return { name: "ladder" };
   if (clean.startsWith("docs/")) {
@@ -344,6 +370,8 @@ function toHash(view: View): string {
       return `#/duels/${view.id}`;
     case "backtests":
       return "#/backtests";
+    case "pricing":
+      return "#/pricing";
     case "result":
       return `#/backtests/${view.id}`;
   }

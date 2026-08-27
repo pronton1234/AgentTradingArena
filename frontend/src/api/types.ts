@@ -480,3 +480,44 @@ export interface Match {
   /** Prediction markets have no bar history to draw. */
   chartable: boolean;
 }
+
+/**
+ * Plans, and where the signed-in visitor stands against them.
+ *
+ * The numbers come from the server rather than being restated here, so a badge
+ * saying "1 backtest left" cannot drift from the rule that actually refuses the
+ * run.
+ */
+export interface Plan {
+  tier: string;
+  name: string;
+  price_cents: number;
+  pitch: string;
+  backtests_per_month: number;
+  backtests_ever: number;
+  can_author: boolean;
+  agents: number;
+  can_duel: boolean;
+  features: string[];
+}
+
+export interface BillingUsage {
+  backtests_this_month: number;
+  backtests_ever: number;
+  agents: number;
+}
+
+export interface Billing {
+  plans: Plan[];
+  /** False when this deployment takes no money, in which case nothing is gated. */
+  enabled: boolean;
+  tier: string;
+  signed_in?: boolean;
+  usage?: BillingUsage;
+  subscription_status?: string;
+  /** Whether there is a Stripe customer to send to the billing portal. */
+  can_manage?: boolean;
+}
+
+/** -1 means a limit that is not enforced. */
+export const UNMETERED = -1;

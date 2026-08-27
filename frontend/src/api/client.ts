@@ -22,15 +22,28 @@ import type {
   WebhookTestResult,
   Session,
   WsMessage,
+  Billing,
 } from "./types";
 
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /**
+     * The cheapest plan that would have allowed this, when the server refused
+     * on those grounds. Carried on the error rather than fished out at each
+     * call site, so any handler can offer the upgrade without knowing which
+     * endpoint it came from.
+     */
+    readonly upgrade?: string,
   ) {
     super(message);
     this.name = "ApiError";
+  }
+
+  /** 402: not "you may never", but "not on this plan". */
+  get isPaywall(): boolean {
+    return this.status === 402;
   }
 }
 
@@ -40,13 +53,15 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
     // Surface the server's own message where it sent one — "no such backtest"
     // is far more useful in the UI than "HTTP 404".
     let detail = `HTTP ${response.status}`;
+    let upgrade: string | undefined;
     try {
-      const body = (await response.json()) as { error?: string };
+      const body = (await response.json()) as { error?: string; upgrade?: string };
       if (body.error) detail = body.error;
+      upgrade = body.upgrade;
     } catch {
       /* body was not JSON; the status is all we have */
     }
-    throw new ApiError(detail, response.status);
+    throw new ApiError(detail, response.status, upgrade);
   }
   return (await response.json()) as T;
 }
@@ -59,13 +74,15 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   });
   if (!response.ok) {
     let detail = `HTTP ${response.status}`;
+    let upgrade: string | undefined;
     try {
-      const parsed = (await response.json()) as { error?: string };
+      const parsed = (await response.json()) as { error?: string; upgrade?: string };
       if (parsed.error) detail = parsed.error;
+      upgrade = parsed.upgrade;
     } catch {
       /* not JSON */
     }
-    throw new ApiError(detail, response.status);
+    throw new ApiError(detail, response.status, upgrade);
   }
   return (await response.json()) as T;
 }
@@ -105,6 +122,13 @@ export const api = {
   backtestResult: (id: string) =>
     get<BacktestResult>(`/api/backtests/${encodeURIComponent(id)}/result`),
   submitBacktest: (body: unknown) => post<Session>("/api/backtests", body),
+
+  /** Plans, and where the caller currently stands against them. */
+  billing: (signal?: AbortSignal) => get<Billing>("/api/billing/plans", signal),
+  /** Returns the Stripe URL to send somebody to. */
+  checkout: (tier: string) => post<{ url: string }>("/api/billing/checkout", { tier }),
+  /** Stripe's own screen for changing or cancelling a plan. */
+  billingPortal: () => post<{ url: string }>("/api/billing/portal", {}),
   sessionEquity: (sessionId: string, agentId: number) =>
     get<{ ts: number; equity: number }[] | null>(
       `/api/sessions/${encodeURIComponent(sessionId)}/equity?agent=${agentId}`,

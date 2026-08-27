@@ -273,6 +273,17 @@ CREATE INDEX IF NOT EXISTS idx_duels_opponent ON duels(opponent_id, created_at D
 // explicitly.
 var addedColumns = []struct{ table, column, definition string }{
 	{"agents", "owner_user_id", "INTEGER NOT NULL DEFAULT 0"},
+	// Billing. Everyone who already had an account keeps working: the default
+	// is the free plan, and a free plan with no Stripe customer behind it is
+	// exactly what a new account looks like anyway.
+	{"users", "tier", "TEXT NOT NULL DEFAULT 'free'"},
+	{"users", "stripe_customer_id", "TEXT NOT NULL DEFAULT ''"},
+	{"users", "subscription_status", "TEXT NOT NULL DEFAULT ''"},
+	{"users", "subscription_ends", "INTEGER NOT NULL DEFAULT 0"},
+	// Who ran a backtest, so the monthly and lifetime caps can be counted.
+	// Zero means "before this column existed, or nobody signed in", and those
+	// runs are deliberately not charged to anybody.
+	{"sessions", "owner_user_id", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 func (s *SQLite) migrate(ctx context.Context) error {
@@ -339,6 +350,8 @@ func (s *SQLite) hasColumn(ctx context.Context, table, column string) (bool, err
 // after the migration step rather than inside `schema`.
 const lateIndexes = `
 CREATE INDEX IF NOT EXISTS idx_agents_owner ON agents(owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_owner ON sessions(owner_user_id, kind, created_at);
+CREATE INDEX IF NOT EXISTS idx_users_stripe ON users(stripe_customer_id);
 `
 
 func (s *SQLite) Close() error { return s.db.Close() }
@@ -439,10 +452,10 @@ func (s *SQLite) CreateSession(ctx context.Context, sess *model.Session) error {
 	}
 	symbols, _ := json.Marshal(sess.Symbols)
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO sessions (id, kind, status, symbols, starting_cash, created_at, config)
-		 VALUES (?,?,?,?,?,?,?)`,
+		`INSERT INTO sessions (id, kind, status, symbols, starting_cash, created_at, config, owner_user_id)
+		 VALUES (?,?,?,?,?,?,?,?)`,
 		sess.ID, sess.Kind, sess.Status, string(symbols), sess.StartingCash,
-		sess.CreatedAt.UnixNano(), nullableJSON(sess.Config))
+		sess.CreatedAt.UnixNano(), nullableJSON(sess.Config), sess.OwnerUserID)
 	return err
 }
 

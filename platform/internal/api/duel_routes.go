@@ -112,6 +112,15 @@ func (s *Server) startDuel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotImplemented, "duels are not enabled on this deployment")
 		return
 	}
+	// Duels are rated and cost compute on both sides, so they follow the plan
+	// that includes building the agent in the first place. Watching one, and
+	// reading the ladder, stay free.
+	if s.Billing != nil {
+		if refusal := s.Billing.CheckDuel(user); refusal != nil {
+			s.refuse(w, refusal)
+			return
+		}
+	}
 
 	var body challengeRequest
 	if decodeJSON(w, r, &body) != nil {

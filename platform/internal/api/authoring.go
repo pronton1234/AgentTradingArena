@@ -86,8 +86,34 @@ func (s *Server) proxyToAgents(w http.ResponseWriter, r *http.Request, path stri
 	w.Write(out)
 }
 
+// authorGenerate is the one authoring call that costs real money — it asks a
+// model to write a whole module — so it is the one behind the paywall. Pasting
+// code and rendering its graph stay open: they cost nothing, and somebody who
+// can see their own graph drawn is more likely to pay than somebody who cannot.
 func (s *Server) authorGenerate(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAuthoring(w, r) {
+		return
+	}
 	s.proxyToAgents(w, r, "/author/generate")
+}
+
+// allowAuthoring reports whether the caller's plan includes building agents,
+// writing the refusal itself when it does not.
+func (s *Server) allowAuthoring(w http.ResponseWriter, r *http.Request) bool {
+	if s.Billing == nil || !s.Billing.Enabled() {
+		return true
+	}
+	var user *model.User
+	if s.Auth != nil {
+		if u, ok := s.Auth.UserFromRequest(r); ok {
+			user = u
+		}
+	}
+	if refusal := s.Billing.CheckAuthoring(r.Context(), user); refusal != nil {
+		s.refuse(w, refusal)
+		return false
+	}
+	return true
 }
 
 func (s *Server) authorValidate(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +141,12 @@ const maxAgentCode = 256 * 1024
 func (s *Server) createAuthoredAgent(w http.ResponseWriter, r *http.Request) {
 	user, ok := s.requireUser(w, r)
 	if !ok {
+		return
+	}
+	// Checked again on save, not only on generate: somebody who generated code
+	// while subscribed and saves it a month later is on whatever plan they are
+	// on now, and the agent count is only knowable here.
+	if !s.allowAuthoring(w, r) {
 		return
 	}
 	var body authoredAgentRequest

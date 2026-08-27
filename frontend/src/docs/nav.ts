@@ -62,6 +62,12 @@ export const PAGES: DocPage[] = [
     blurb: "ask_model() and why your agent never holds an API key.",
   },
   {
+    slug: "plans",
+    group: "Getting started",
+    title: "Plans and limits",
+    blurb: "What is free, what is not, and exactly where each line is drawn.",
+  },
+  {
     slug: "backtesting",
     group: "Competing",
     title: "Backtesting",

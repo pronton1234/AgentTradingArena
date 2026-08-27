@@ -13,8 +13,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import { InstrumentSearch, useSearchHotkey } from "../components/InstrumentSearch";
+import { UpgradePrompt } from "../components/UpgradePrompt";
 import { identityFor, STRATEGIES } from "../lib/agents";
 import { relativeTime } from "../lib/format";
 import type { Match, SavedAgent, Session } from "../api/types";
@@ -52,11 +53,13 @@ export function Backtests({
   signedIn,
   onSignIn,
   onBuildAgent,
+  onSeePlans,
 }: {
   onOpen: (id: string) => void;
   signedIn: boolean;
   onSignIn: () => void;
   onBuildAgent: () => void;
+  onSeePlans: () => void;
 }) {
   const [mine, setMine] = useState<SavedAgent[]>([]);
   const [markets, setMarkets] = useState<Match[]>([SUGGESTED[0]!]);
@@ -66,6 +69,7 @@ export function Backtests({
   const [runs, setRuns] = useState<Session[]>([]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [paywall, setPaywall] = useState<ApiError | null>(null);
 
   useSearchHotkey(() => setSearchOpen(true));
 
@@ -163,6 +167,7 @@ export function Backtests({
     }
 
     setBusy(true);
+    setPaywall(null);
     try {
       const session = await api.submitBacktest({
         symbols: markets.map((m) => m.symbol),
@@ -179,7 +184,15 @@ export function Backtests({
       refresh();
       onOpen(session.id);
     } catch (e) {
-      setProblem(e instanceof Error ? e.message : String(e));
+      // A refusal on plan grounds is not an error to apologise for — it is an
+      // offer. It gets its own presentation rather than being flattened into
+      // the same red line as "no such symbol".
+      if (e instanceof ApiError && e.isPaywall) {
+        setPaywall(e);
+        setProblem("");
+      } else {
+        setProblem(e instanceof Error ? e.message : String(e));
+      }
     } finally {
       setBusy(false);
     }
@@ -325,6 +338,14 @@ export function Backtests({
               : "Daily bars, which is what history reaches back years at."}
           </p>
         </Step>
+
+        {paywall && (
+          <UpgradePrompt
+            error={paywall}
+            onUpgrade={paywall.upgrade === "free" ? onSignIn : onSeePlans}
+            onDismiss={() => setPaywall(null)}
+          />
+        )}
 
         {problem && (
           <div

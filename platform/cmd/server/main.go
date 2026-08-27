@@ -19,6 +19,7 @@ import (
 	"github.com/pronton1234/agent-trading-arena/platform/internal/api"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/arena"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/auth"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/billing"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/config"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/duel"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/engineproc"
@@ -121,6 +122,27 @@ func run() error {
 		log.Info("google sign-in enabled", "redirect_uri", google.RedirectURL)
 	}
 
+	billingService := &billing.Service{
+		Store: st,
+		Stripe: &billing.Stripe{
+			SecretKey:     cfg.StripeSecretKey,
+			WebhookSecret: cfg.StripeWebhookSecret,
+			PriceIDs: map[billing.Tier]string{
+				billing.Pro:       cfg.StripePricePro,
+				billing.Unlimited: cfg.StripePriceUnlimited,
+			},
+			BaseURL: strings.TrimRight(cfg.PublicBaseURL, "/"),
+		},
+		Log: log,
+	}
+	if billingService.Enabled() {
+		log.Info("billing enabled", "webhook_verified", cfg.StripeWebhookSecret != "")
+	} else {
+		// Worth saying out loud: with no key, the paywall is not merely
+		// bypassed, it is deliberately absent, and every gate is open.
+		log.Info("billing disabled — every plan limit is open")
+	}
+
 	// Serve the built dashboard from this process when one exists, so the whole
 	// app is a single origin on one port. Absent in development, where Vite
 	// serves it and proxies the API.
@@ -210,6 +232,7 @@ func run() error {
 		Static:       static,
 		Auth:         authService,
 		Google:       google,
+		Billing:      billingService,
 		Broker:       broker,
 		SecretBox:    secretBox,
 		SandboxToken: cfg.SandboxToken,

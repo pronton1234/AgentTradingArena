@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/pronton1234/agent-trading-arena/platform/internal/auth"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/billing"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/duel"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/jobs"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/llmbroker"
@@ -52,6 +53,9 @@ type Server struct {
 	// Signing in with Google. Safe to leave zero: an unconfigured client
 	// reports itself as such and the front end does not offer the button.
 	Google *auth.Google
+	// Tiers and payments. Nil, or configured without a Stripe key, means every
+	// gate is open — a deployment that takes no money is a coherent one.
+	Billing *billing.Service
 
 	// Model brokering. Nil for a deployment that does not let agents call a
 	// model at all, which is a coherent way to run this and the default when no
@@ -92,6 +96,7 @@ func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 
 	s.registerAuthRoutes(mux)
+	s.registerBillingRoutes(mux)
 	s.registerAuthoringRoutes(mux)
 	s.registerLLMRoutes(mux)
 	s.registerDuelRoutes(mux)
@@ -391,6 +396,30 @@ func (s *Server) createBacktest(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSON(w, r, &req); err != nil {
 		return
 	}
+
+	// Who is asking, and whether any of this is their own code. Both are read
+	// here rather than taken from the body: a caller who could name either
+	// could run on somebody else's allowance.
+	var user *model.User
+	if s.Auth != nil {
+		if u, ok := s.Auth.UserFromRequest(r); ok {
+			user = u
+			req.OwnerUserID = u.ID
+		}
+	}
+	custom := false
+	for _, a := range req.Agents {
+		if a.AgentID != 0 {
+			custom = true
+		}
+	}
+	if s.Billing != nil {
+		if refusal := s.Billing.CheckBacktest(r.Context(), user, custom); refusal != nil {
+			s.refuse(w, refusal)
+			return
+		}
+	}
+
 	sess, err := s.Queue.Submit(r.Context(), req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
