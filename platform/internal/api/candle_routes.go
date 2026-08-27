@@ -31,6 +31,11 @@ var namedRanges = map[string]time.Duration{
 	"1y":  365 * 24 * time.Hour,
 	"5y":  5 * 365 * 24 * time.Hour,
 	"max": 20 * 365 * 24 * time.Hour,
+	// "all" is what the UI calls it for an event contract, where the window is
+	// then clamped to the day the contract listed. Same duration as max; a
+	// different word because "20 years of history" is not what somebody asking
+	// for all of a three-week market means.
+	"all": 20 * 365 * 24 * time.Hour,
 }
 
 func (s *Server) candles(w http.ResponseWriter, r *http.Request) {

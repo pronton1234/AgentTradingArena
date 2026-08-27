@@ -89,3 +89,24 @@ export function signColor(value: number): string {
   if (value < 0) return "var(--red)";
   return "var(--ink-dim)";
 }
+
+/**
+ * An event contract's price, which is a probability rather than a price.
+ *
+ * Kalshi quotes in dollars per contract, so 0.21 means twenty-one cents and
+ * also a twenty-one percent chance — they are the same number. Showing "0.21"
+ * on the axis makes it look like a cheap stock; showing "21%" says what the
+ * market actually believes, which is the only reason anybody reads this chart.
+ */
+export function probability(value: number, decimals?: number): string {
+  if (!Number.isFinite(value)) return "—";
+  // The caller's decimal hint is chosen for prices, where four places is
+  // reasonable — "22.0000%" is not. A probability is worth at most one.
+  const places = Math.min(decimals ?? 1, 1);
+  return `${(value * 100).toFixed(places)}%`;
+}
+
+/** The right formatter for an asset class. */
+export function quoteFormatter(assetClass?: string): (v: number, d?: number) => string {
+  return assetClass === "event" ? probability : price;
+}

@@ -82,8 +82,8 @@ export function RunPanel({
     return (
       <Shell>
         <span style={{ fontSize: 12, color: "var(--ink-faint)" }}>
-          Prediction markets have no bar history, so an agent cannot be replayed on one. They trade
-          live in the arena instead.
+          A contract that has already resolved cannot be tested against honestly, so agents are not
+          replayed on prediction markets. The chart is live; the agents trade the arena instead.
         </span>
       </Shell>
     );

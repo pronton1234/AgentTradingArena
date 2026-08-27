@@ -15,7 +15,7 @@ import {
   type Candle, type Viewport,
   barAt, clampViewport, panBy, priceScale, visible, zoomAt,
 } from "../lib/candles";
-import { price as fmtPrice } from "../lib/format";
+import { quoteFormatter } from "../lib/format";
 
 export interface TradeMarker {
   ts: number;
@@ -39,6 +39,7 @@ export function CandleChart({
   onMarkerClick,
   loading = false,
   emptyMessage = "No bars for this window.",
+  assetClass,
 }: {
   bars: Candle[];
   height?: number;
@@ -46,7 +47,14 @@ export function CandleChart({
   onMarkerClick?: (marker: TradeMarker) => void;
   loading?: boolean;
   emptyMessage?: string;
+  /**
+   * Decides how a number on this chart is read. An event contract is quoted in
+   * dollars per contract, which is the same number as the probability — "0.21"
+   * makes it look like a penny stock, "21%" says what the market believes.
+   */
+  assetClass?: string;
 }) {
+  const fmtPrice = quoteFormatter(assetClass);
   const host = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(900);
   const [view, setView] = useState<Viewport>({ start: 0, count: 120 });
@@ -304,13 +312,24 @@ export function CandleChart({
         )}
       </svg>
 
-      {cursor && hovered && <Readout bar={hovered} x={cursor.x} width={width} />}
+      {cursor && hovered && <Readout bar={hovered} x={cursor.x} width={width} format={fmtPrice} />}
     </div>
   );
 }
 
 /** The OHLCV strip that follows the crosshair. */
-function Readout({ bar, x, width }: { bar: Candle; x: number; width: number }) {
+function Readout({
+  bar,
+  x,
+  width,
+  format,
+}: {
+  bar: Candle;
+  x: number;
+  width: number;
+  /** The same formatter the axis uses, so the two agree. */
+  format: (v: number, d?: number) => string;
+}) {
   const up = bar.c >= bar.o;
   const decimals = bar.c < 10 ? 4 : bar.c < 1000 ? 2 : 2;
   // Flips to the other side near the right edge so it never runs off.
@@ -340,11 +359,11 @@ function Readout({ bar, x, width }: { bar: Candle; x: number; width: number }) {
           month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
         })}
       </div>
-      <span style={{ color: "var(--ink-faint)" }}>O</span> {bar.o.toFixed(decimals)}{"  "}
-      <span style={{ color: "var(--ink-faint)" }}>H</span> {bar.h.toFixed(decimals)}{"  "}
-      <span style={{ color: "var(--ink-faint)" }}>L</span> {bar.l.toFixed(decimals)}{"  "}
+      <span style={{ color: "var(--ink-faint)" }}>O</span> {format(bar.o, decimals)}{"  "}
+      <span style={{ color: "var(--ink-faint)" }}>H</span> {format(bar.h, decimals)}{"  "}
+      <span style={{ color: "var(--ink-faint)" }}>L</span> {format(bar.l, decimals)}{"  "}
       <span style={{ color: "var(--ink-faint)" }}>C</span>{" "}
-      <span style={{ color: up ? "var(--green)" : "var(--red)" }}>{bar.c.toFixed(decimals)}</span>
+      <span style={{ color: up ? "var(--green)" : "var(--red)" }}>{format(bar.c, decimals)}</span>
       {bar.v > 0 && (
         <>
           {"  "}

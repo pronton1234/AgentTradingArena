@@ -19,7 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CandleChart, type TradeMarker } from "../components/CandleChart";
-import { ChartControls } from "../components/ChartControls";
+import { ChartControls, contractAgeDays, describeAge } from "../components/ChartControls";
 import { MarketSwitcher, type MarketTab } from "../components/MarketSwitcher";
 import { InstrumentSearch, useSearchHotkey } from "../components/InstrumentSearch";
 import { ReasoningFeed } from "../components/ReasoningFeed";
@@ -28,7 +28,7 @@ import { TickerTape } from "../components/TickerTape";
 import { AgentXray } from "../components/AgentXray";
 import { ArenaSocket, api } from "../api/client";
 import { applyLivePrice, type Candle } from "../lib/candles";
-import { money, percent } from "../lib/format";
+import { money, percent, probability } from "../lib/format";
 import type {
   ArenaSnapshot, BacktestResult, CandleInterval, CandleSet, Fill,
   LeaderboardRow, Match, ReasoningEvent, Tick,
@@ -115,7 +115,16 @@ export function LiveArena() {
 
     const known = watchlist.find((w) => w.symbol === symbol);
     api.candles(symbol, interval, range, abort.signal, known?.class)
-      .then((set) => { if (!abort.signal.aborted) setCandles(set); })
+      .then((set) => {
+        if (abort.signal.aborted) return;
+        setCandles(set);
+        // The chart carries its bar width across a market switch, and not every
+        // venue serves every width — Kalshi has no 5m. The server answers with
+        // the nearest one it does serve and says which; following that keeps
+        // the buttons honest instead of leaving one highlighted that the
+        // response did not use.
+        if (set.interval !== interval) setInterval(set.interval);
+      })
       .catch((e) => {
         if (abort.signal.aborted) return;
         setCandles(null);
@@ -200,8 +209,8 @@ export function LiveArena() {
           if (abort.signal.aborted) return;
           setTabBars((prev) => ({ ...prev, [sym]: set.bars.map((b) => b.c).slice(-48) }));
         })
-        // Prediction markets have no bars, and that is not an error worth
-        // showing — the tab simply carries no sparkline.
+        // A market with no history at this resolution simply carries no
+        // sparkline. Not worth an error in a tab strip.
         .catch(() => {});
     }
     return () => abort.abort();
@@ -417,6 +426,7 @@ export function LiveArena() {
             live={livePrice}
             source={candles?.source}
             fallbackPrice={bars.length > 0 ? bars[bars.length - 1]!.c : 0}
+            assetClass={candles?.class}
           />
 
           <RunPanel
@@ -435,14 +445,16 @@ export function LiveArena() {
             interval={interval}
             range={range}
             available={candles?.available ?? []}
+            openedAt={candles?.opened_at}
             onInterval={setInterval}
             onRange={setRange}
           />
 
           {candles?.truncated && (
             <Note>
-              Only {shallowestReach(candles)} of {interval} history exists for this market — showing
-              everything there is.
+              {candles.opened_at
+                ? `This contract listed ${describeAge(contractAgeDays(candles.opened_at) ?? 0)} ago — showing its whole life.`
+                : `Only ${shallowestReach(candles)} of ${interval} history exists for this market — showing everything there is.`}
             </Note>
           )}
           {barsError && <Note tone="bad">{barsError}</Note>}
@@ -453,6 +465,7 @@ export function LiveArena() {
             onMarkerClick={openXray}
             loading={loadingBars}
             height={430}
+            assetClass={candles?.class}
           />
 
           <Standings rows={leaderboard} />
@@ -486,13 +499,15 @@ export function LiveArena() {
 // --- pieces ----------------------------------------------------------------
 
 function Header({
-  tab, live, source, fallbackPrice,
+  tab, live, source, fallbackPrice, assetClass,
 }: {
   tab?: MarketTab;
   live: number;
   source?: string;
   /** The last close, for an instrument with no live quote. */
   fallbackPrice: number;
+  /** Decides whether this number is a price or a probability. */
+  assetClass?: string;
 }) {
   if (!tab) return null;
   const price = live || tab.last || fallbackPrice;
@@ -509,7 +524,10 @@ function Header({
     >
       <h1 className="serif" style={{ fontSize: 23, margin: 0 }}>{tab.symbol}</h1>
       <span className="num" style={{ fontSize: 21, color: "var(--ink)" }}>
-        {money(price, price < 10 ? 4 : 2)}
+        {/* An event contract's "price" is its probability. Showing $0.2150
+            next to an axis reading 21.5% invites somebody to think they are
+            two different numbers. */}
+        {assetClass === "event" ? probability(price) : money(price, price < 10 ? 4 : 2)}
       </span>
       <span className="num" style={{ fontSize: 13, color: up ? "var(--green)" : "var(--red)" }}>
         {percent(tab.change, 2, true)}

@@ -202,7 +202,7 @@ function Row({
       <Badge kind={match.class} />
       {!match.chartable && (
         <span
-          title="Prediction markets have no bar history to chart"
+          title="No bar history for this market"
           style={{ fontSize: 9.5, color: "var(--ink-faint)" }}
         >
           no chart

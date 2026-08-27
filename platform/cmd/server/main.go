@@ -218,6 +218,16 @@ func run() error {
 			kalshiFeed = marketdata.NewKalshi(cfg.KalshiBaseURL, cfg.KalshiAPIKeyID, key, log)
 		}
 	}
+	// Charting a prediction market needs the same signed client search does.
+	// Left nil, event charts report that plainly rather than failing obscurely.
+	candles.Kalshi = kalshiFeed
+	if kalshiFeed != nil {
+		log.Info("prediction market history enabled")
+		// Walking Kalshi's whole open book takes about twelve seconds. Doing it
+		// now, in the background, means the first person to use the search box
+		// does not.
+		kalshiFeed.WarmSearchIndex(ctx)
+	}
 
 	srv := &api.Server{
 		Store:        st,

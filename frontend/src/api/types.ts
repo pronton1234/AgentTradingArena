@@ -467,6 +467,14 @@ export interface CandleSet {
   /** True when the request asked for more history than the provider has. */
   truncated?: boolean;
   source: string;
+  /**
+   * For an event contract: when it opened and when it settles, in nanoseconds.
+   * Absent for markets that have always existed. A contract that opened last
+   * week cannot show a year, and the controls use these to say so rather than
+   * offering a button that quietly returns the same eight days.
+   */
+  opened_at?: number;
+  closes_at?: number;
 }
 
 /** One instrument the search box found. */
@@ -477,7 +485,7 @@ export interface Match {
   venue: string;
   /** Quote currency, exchange, or a contract's close date. */
   detail?: string;
-  /** Prediction markets have no bar history to draw. */
+  /** Whether bars can be drawn. True for every venue the platform serves. */
   chartable: boolean;
 }
 

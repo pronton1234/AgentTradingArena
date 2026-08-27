@@ -24,8 +24,9 @@ export function Backtesting({ ctx }: PageProps) {
       <H3>What they trade</H3>
       <P>
         Any Coinbase pair or any listed stock. The chips are shortcuts; the search covers everything.
-        Prediction markets cannot be backtested — an event contract has no bar history to replay,
-        only a resolution.
+        Prediction markets cannot be backtested. They do have history — the live chart draws it —
+        but a contract that has already resolved cannot be tested against honestly, so the replay
+        path deliberately does not carry them.
       </P>
       <H3>Over how long</H3>
       <Table

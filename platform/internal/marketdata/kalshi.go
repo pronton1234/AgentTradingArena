@@ -51,6 +51,12 @@ type Kalshi struct {
 	tickers []string
 	titles  map[string]string
 	expiry  map[string]int64
+
+	// The searchable open book, refreshed on a timer rather than per keystroke.
+	searchIndex  []searchEntry
+	indexFetched time.Time
+	// Held for the duration of a walk, so only one ever runs.
+	refreshMu sync.Mutex
 }
 
 // LoadPrivateKey reads an RSA key from a PEM file.
@@ -135,6 +141,14 @@ func (k *Kalshi) Instruments() []model.Instrument {
 // says nothing about which part was wrong, so the construction is kept in one
 // obvious place.
 func (k *Kalshi) sign(req *http.Request, path string) error {
+	// A nil key reaches rsa.SignPSS and segfaults the process. It should not
+	// happen — NewKalshi is only called after a key loads — but "should not
+	// happen" is a poor reason for the whole platform to die rather than log a
+	// line about its own configuration.
+	if k.Key == nil {
+		return fmt.Errorf("no Kalshi private key is loaded, so nothing can be signed")
+	}
+
 	timestamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	message := timestamp + req.Method + path
 
@@ -510,51 +524,217 @@ func truncate(s string, n int) string {
 //
 // Returns Match values so the caller does not need to know anything about
 // Kalshi's shape.
+// searchEntry is one open contract, flattened for matching.
+type searchEntry struct {
+	Ticker string
+	Label  string
+	Detail string
+	// Everything matchable, lowercased once at index time rather than on every
+	// keystroke against every contract.
+	Haystack string
+	// For ordering: a contract closing sooner is usually the one meant.
+	Closes int64
+}
+
+// indexTTL is how long the open-market index stays fresh.
+//
+// Contracts list and settle continuously but not quickly, and a full walk is
+// forty signed requests. Ten minutes keeps search current without turning the
+// search box into a load generator.
+const indexTTL = 10 * time.Minute
+
+// indexMaxPages bounds a full walk.
+//
+// Kalshi's open book is thousands of contracts across tens of pages. This is
+// generous enough to cover it and finite enough that a runaway cursor cannot
+// spin forever.
+const indexMaxPages = 60
+
+// SearchOpen finds open contracts matching a term.
+//
+// It searches a cached index of the whole open book rather than walking the
+// API per keystroke. The previous version scanned two pages and stopped at the
+// first twenty hits, which meant whether a market was findable depended on
+// where it happened to sit in an unordered listing — "fed" worked and
+// "president" did not, for no reason a person could see.
 func (k *Kalshi) SearchOpen(ctx context.Context, term string) []Match {
+	if k == nil {
+		return nil
+	}
 	term = strings.ToLower(strings.TrimSpace(term))
-	if term == "" || k == nil {
+	if term == "" {
 		return nil
 	}
 
-	var out []Match
+	entries := k.index(ctx)
+
+	type scored struct {
+		match Match
+		rank  int
+		close int64
+	}
+	var hits []scored
+	for _, e := range entries {
+		rank := -1
+		switch {
+		case strings.EqualFold(e.Ticker, term):
+			rank = 0
+		case strings.HasPrefix(strings.ToLower(e.Ticker), term):
+			rank = 1
+		case strings.HasPrefix(strings.ToLower(e.Label), term):
+			rank = 2
+		case strings.Contains(e.Haystack, term):
+			rank = 3
+		}
+		if rank < 0 {
+			continue
+		}
+		hits = append(hits, scored{
+			match: Match{Symbol: e.Ticker, Name: e.Label, Detail: e.Detail},
+			rank:  rank,
+			close: e.Closes,
+		})
+	}
+
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].rank != hits[j].rank {
+			return hits[i].rank < hits[j].rank
+		}
+		// Same quality of match: the one settling soonest is the live question.
+		if hits[i].close != hits[j].close {
+			return hits[i].close < hits[j].close
+		}
+		return hits[i].match.Symbol < hits[j].match.Symbol
+	})
+
+	out := make([]Match, 0, 20)
+	for _, h := range hits {
+		if len(out) >= 20 {
+			break
+		}
+		out = append(out, h.match)
+	}
+	return out
+}
+
+// WarmSearchIndex builds the open-book index in the background.
+//
+// Called at start-up so the first person to type in the search box does not pay
+// for the walk. Without it, that first search takes about twelve seconds and
+// looks broken; every one after it is instant.
+func (k *Kalshi) WarmSearchIndex(ctx context.Context) {
+	if k == nil {
+		return
+	}
+	go func() {
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+		defer cancel()
+		k.buildOnce(bg)
+	}()
+}
+
+// index returns the cached open book, refreshing it when stale.
+//
+// A stale index is served immediately while a refresh runs behind it: a search
+// box that blocks for a full walk is a search box nobody finishes typing into.
+// Only a caller with nothing cached at all waits, and then only one of them
+// does the walking.
+func (k *Kalshi) index(ctx context.Context) []searchEntry {
+	k.mu.RLock()
+	entries, fetched := k.searchIndex, k.indexFetched
+	k.mu.RUnlock()
+
+	if entries != nil && time.Since(fetched) < indexTTL {
+		return entries
+	}
+
+	if entries != nil {
+		// Stale but usable. Refresh behind it, and only if nobody else already
+		// is — TryLock is what keeps a burst of keystrokes from starting a
+		// burst of walks.
+		if k.refreshMu.TryLock() {
+			go func() {
+				defer k.refreshMu.Unlock()
+				bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+				defer cancel()
+				k.refreshIndex(bg)
+			}()
+		}
+		return entries
+	}
+
+	return k.buildOnce(ctx)
+}
+
+// buildOnce walks the book, or waits for whoever is already walking it.
+//
+// Without this, start-up warming and the first search both walk the whole book
+// at once: twice the signed requests, twice the time, for one index.
+func (k *Kalshi) buildOnce(ctx context.Context) []searchEntry {
+	k.refreshMu.Lock()
+	defer k.refreshMu.Unlock()
+
+	// Somebody may have finished building it while this call waited for the
+	// lock, in which case there is nothing left to do.
+	k.mu.RLock()
+	entries := k.searchIndex
+	k.mu.RUnlock()
+	if entries != nil {
+		return entries
+	}
+	return k.refreshIndex(ctx)
+}
+
+// refreshIndex walks the whole open book and replaces the index.
+func (k *Kalshi) refreshIndex(ctx context.Context) []searchEntry {
+	var entries []searchEntry
+	seen := map[string]bool{}
 	cursor := ""
-	// Two pages. A person searching wants the obvious answer quickly, and
-	// walking Kalshi's whole open book on every keystroke would be slow enough
-	// to feel broken.
-	for page := 0; page < 2 && len(out) < 20; page++ {
+
+	for page := 0; page < indexMaxPages; page++ {
 		query := "limit=200&status=open&with_nested_markets=true"
 		if cursor != "" {
 			query += "&cursor=" + cursor
 		}
 		var resp kalshiEventsResponse
 		if err := k.get(ctx, "/events", query, &resp); err != nil {
-			return out
+			// Keep what was collected. A partial index finds most things; an
+			// empty one finds nothing and looks like the feature is broken.
+			break
 		}
 		for _, event := range resp.Events {
 			for _, m := range event.Markets {
+				// Combination shards are synthetic bundles of other markets:
+				// numerous, illiquid, and not what anyone means when they
+				// search for a prediction market.
 				if m.IsProvisional || strings.HasPrefix(m.Ticker, "KXMVE") {
 					continue
 				}
+				if seen[m.Ticker] {
+					continue
+				}
+				seen[m.Ticker] = true
+
 				title := m.Title
 				if title == "" {
 					title = event.Title
-				}
-				haystack := strings.ToLower(m.Ticker + " " + title + " " + m.Subtitle + " " + event.Title)
-				if !strings.Contains(haystack, term) {
-					continue
 				}
 				label := title
 				if m.YesSubmit != "" {
 					label = title + " — " + m.YesSubmit
 				}
-				out = append(out, Match{
-					Symbol: m.Ticker,
-					Name:   label,
-					Detail: closesOn(m.CloseTime),
-				})
-				if len(out) >= 20 {
-					return out
+				var closes int64
+				if t, err := time.Parse(time.RFC3339, m.CloseTime); err == nil {
+					closes = t.Unix()
 				}
+				entries = append(entries, searchEntry{
+					Ticker: m.Ticker,
+					Label:  label,
+					Detail: closesOn(m.CloseTime),
+					Haystack: strings.ToLower(
+						m.Ticker + " " + title + " " + m.Subtitle + " " + m.YesSubmit + " " + event.Title),
+					Closes: closes,
+				})
 			}
 		}
 		cursor = resp.Cursor
@@ -562,7 +742,21 @@ func (k *Kalshi) SearchOpen(ctx context.Context, term string) []Match {
 			break
 		}
 	}
-	return out
+
+	if len(entries) == 0 {
+		// Do not install an empty index over a working one.
+		k.mu.Lock()
+		existing := k.searchIndex
+		k.mu.Unlock()
+		return existing
+	}
+
+	k.mu.Lock()
+	k.searchIndex = entries
+	k.indexFetched = time.Now()
+	k.mu.Unlock()
+	k.Log.Info("kalshi search index built", "contracts", len(entries))
+	return entries
 }
 
 // closesOn renders a contract's close date, which is the thing that makes one
@@ -576,4 +770,17 @@ func closesOn(raw string) string {
 		return ""
 	}
 	return "closes " + t.Format("2 Jan 2006")
+}
+
+// Raw performs a signed GET and returns the body unparsed.
+//
+// The typed helpers cover what the feed needs; this exists for the candle
+// provider, which reads a different response shape, and for probing the API
+// when its documentation and its behaviour disagree.
+func (k *Kalshi) Raw(ctx context.Context, path, query string) ([]byte, error) {
+	var out json.RawMessage
+	if err := k.get(ctx, path, query, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

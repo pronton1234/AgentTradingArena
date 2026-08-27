@@ -16,6 +16,7 @@ package marketdata
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -97,6 +98,12 @@ type CandleSet struct {
 	// Where the numbers came from, because a chart nobody can attribute is a
 	// chart nobody should trust.
 	Source string `json:"source"`
+
+	// For an event contract: when it opened and when it settles, in
+	// nanoseconds. Zero for markets that have always existed and always will.
+	// The UI uses these to offer ranges the contract actually spans.
+	OpenedAt int64 `json:"opened_at,omitempty"`
+	ClosesAt int64 `json:"closes_at,omitempty"`
 }
 
 // MaxBars caps one response.
@@ -119,15 +126,30 @@ var equityReach = []Reach{
 	{OneMinute, 7}, {FiveMinutes, 60}, {OneHour, 730}, {OneDay, 0},
 }
 
+// Kalshi serves three period widths and no others, and caps a request at 5,000
+// candles — which is what bounds the minute and hour rows here rather than any
+// retention policy. Daily is unbounded by the venue; what bounds it in practice
+// is the contract, which did not exist before it opened.
+var eventReach = []Reach{
+	{OneMinute, 3}, {OneHour, 200}, {OneDay, 0},
+}
+
 // ReachFor reports what resolutions a symbol supports.
 func ReachFor(class model.AssetClass) []Reach {
-	if class == model.ClassEquity {
+	switch class {
+	case model.ClassEquity:
 		return equityReach
+	case model.ClassEvent:
+		return eventReach
 	}
 	return cryptoReach
 }
 
 // Supported reports whether an interval can serve a window that far back.
+//
+// For an event contract the number is a cap on the span of one request rather
+// than a retention horizon, so the caller compares it against the window it
+// wants rather than against the distance from today. See GetWithClass.
 func Supported(class model.AssetClass, interval Interval, from time.Time) (bool, int) {
 	days := int(time.Since(from).Hours()/24) + 1
 	for _, r := range ReachFor(class) {
@@ -151,9 +173,14 @@ type Candles struct {
 	// Where each provider lives, overridable so tests need no network.
 	CoinbaseBaseURL string
 	YahooBaseURL    string
+	// Prediction markets need a signed client, so this is the feed's rather
+	// than a base URL. Nil means the deployment has no Kalshi credentials, and
+	// event charts say so instead of failing obscurely.
+	Kalshi *Kalshi
 
 	mu    sync.Mutex
 	cache map[string]cachedCandles
+	lives map[string]cachedLife
 }
 
 type cachedCandles struct {
@@ -218,10 +245,68 @@ func (c *Candles) GetWithClass(ctx context.Context, symbol string, hint model.As
 		inst = model.Instrument{Symbol: symbol, Class: cls}
 	}
 
+	// A market the venue does not serve at this resolution gets the nearest one
+	// it does, rather than an error. The chart carries its interval across a
+	// market switch — 5m is fine for a stock and does not exist on Kalshi — and
+	// refusing would leave somebody staring at an empty panel with no way to
+	// discover which buttons work. The response says which interval was really
+	// used, so the controls correct themselves.
+	if !supportedInterval(inst.Class, interval) {
+		interval = nearestInterval(inst.Class, interval)
+	}
+
+	// An event contract did not exist before it opened and stops moving once it
+	// settles, so a request for five years of a week-old market is clamped to
+	// the week rather than refused. This runs before the bar-count check below,
+	// so a long range on a short-lived contract is an ordinary small answer
+	// instead of "that window is too long".
+	truncated := false
+	if inst.Class == model.ClassEvent {
+		if life, ok := c.eventLife(ctx, symbol); ok {
+			// A named range like "1 month" means "the last month of this
+			// market", not "the last month of the calendar". For a contract
+			// that settled in July, the calendar month ending today contains
+			// none of its life — so the window slides back to end at
+			// settlement rather than coming back empty.
+			clamped, end, ok := clampToLife(from, to, life.opened, life.closes)
+			if !ok {
+				return CandleSet{}, fmt.Errorf(
+					"%s has no history in that window — it ran from %s to %s",
+					symbol, life.opened.Format("2 Jan 2006"), life.closes.Format("2 Jan 2006"))
+			}
+			if !clamped.Equal(from) || !end.Equal(to) {
+				truncated = true
+			}
+			from, to = clamped, end
+		}
+	}
+
 	// Clamp the request to what the provider will actually serve, and say so,
 	// rather than returning an error the UI has to translate.
-	truncated := false
-	if ok, maxDays := Supported(inst.Class, interval, from); !ok && maxDays > 0 {
+	//
+	// The two market kinds mean different things by their limits, and treating
+	// them alike is how a settled contract ended up asking Kalshi for a window
+	// that started after it finished. For equities the limit is retention —
+	// Yahoo has no minute bar older than a week, full stop — so the window is
+	// re-anchored to now. For prediction markets it is a cap on how much one
+	// request may cover, and the data further back exists; there the *span* is
+	// trimmed, ending wherever the caller was already looking.
+	if inst.Class == model.ClassEvent {
+		// Somebody who picks a range cares about the range. If the bar they
+		// happen to have selected cannot cover it — a minute bar over sixteen
+		// months — widen the bar rather than quietly shortening the window, so
+		// "all" shows all of it. Only when no width covers the span is the
+		// window trimmed.
+		if wider, ok := intervalCovering(inst.Class, interval, to.Sub(from)); ok {
+			interval = wider
+		}
+		if maxDays := maxSpanDays(inst.Class, interval); maxDays > 0 {
+			if span := to.Sub(from); span > time.Duration(maxDays)*24*time.Hour {
+				from = to.AddDate(0, 0, -maxDays)
+				truncated = true
+			}
+		}
+	} else if ok, maxDays := Supported(inst.Class, interval, from); !ok && maxDays > 0 {
 		from = time.Now().AddDate(0, 0, -maxDays)
 		truncated = true
 	}
@@ -250,10 +335,9 @@ func (c *Candles) GetWithClass(ctx context.Context, symbol string, hint model.As
 		bars, source, err = c.yahoo(ctx, symbol, interval, from, to)
 	case model.ClassCrypto:
 		bars, source, err = c.coinbase(ctx, symbol, interval, from, to)
+	case model.ClassEvent:
+		bars, source, err = c.kalshi(ctx, symbol, interval, from, to)
 	default:
-		// Kalshi contracts have no candle history worth drawing: they are
-		// thinly traded, short-lived, and quoted in probability rather than
-		// price. Saying so beats inventing a series.
 		return CandleSet{}, fmt.Errorf("%s markets have no bar history here", inst.Class)
 	}
 	if err != nil {
@@ -268,6 +352,18 @@ func (c *Candles) GetWithClass(ctx context.Context, symbol string, hint model.As
 		Available: ReachFor(inst.Class),
 		Truncated: truncated,
 		Source:    source,
+	}
+
+	// An event contract has a birthday and a deadline, and both are real
+	// limits on what a chart can show: asking for five years of a contract
+	// that opened last Tuesday is not a data problem to apologise for, it is
+	// a question with a short answer. Sending them lets the UI offer the
+	// ranges that exist instead of the ones that happen to be conventional.
+	if inst.Class == model.ClassEvent {
+		if life, ok := c.eventLife(ctx, symbol); ok {
+			set.OpenedAt = life.opened.UnixNano()
+			set.ClosesAt = life.closes.UnixNano()
+		}
 	}
 
 	c.mu.Lock()
@@ -303,4 +399,168 @@ func trim(bars []Candle, from, to time.Time) []Candle {
 		out = out[len(out)-MaxBars:]
 	}
 	return out
+}
+
+// --- how long a contract has existed ---------------------------------------
+
+// eventLife is when a prediction market opened and when it settles.
+type eventLife struct {
+	opened time.Time
+	closes time.Time
+}
+
+// eventLife looks up a contract's lifetime, cached.
+//
+// Cached hard because it barely changes — an open time is fixed once the market
+// exists, and a close time moves rarely — while the chart asks for it on every
+// pan and zoom. Without the cache, scrolling a chart would sign an RSA request
+// per frame.
+func (c *Candles) eventLife(ctx context.Context, symbol string) (eventLife, bool) {
+	if c.Kalshi == nil {
+		return eventLife{}, false
+	}
+
+	c.mu.Lock()
+	if hit, ok := c.lives[symbol]; ok && time.Since(hit.fetched) < time.Hour {
+		c.mu.Unlock()
+		return hit.life, hit.known
+	}
+	c.mu.Unlock()
+
+	life, known := c.fetchEventLife(ctx, symbol)
+
+	c.mu.Lock()
+	if c.lives == nil {
+		c.lives = map[string]cachedLife{}
+	}
+	// Negative results are cached too, so a symbol Kalshi does not know does
+	// not produce a signed request on every frame either.
+	c.lives[symbol] = cachedLife{life: life, known: known, fetched: time.Now()}
+	c.mu.Unlock()
+	return life, known
+}
+
+func (c *Candles) fetchEventLife(ctx context.Context, symbol string) (eventLife, bool) {
+	raw, err := c.Kalshi.Raw(ctx, "/markets/"+symbol, "")
+	if err != nil {
+		return eventLife{}, false
+	}
+	var resp struct {
+		Market struct {
+			OpenTime  string `json:"open_time"`
+			CloseTime string `json:"close_time"`
+		} `json:"market"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return eventLife{}, false
+	}
+
+	var life eventLife
+	if t, err := time.Parse(time.RFC3339, resp.Market.OpenTime); err == nil {
+		life.opened = t
+	}
+	if t, err := time.Parse(time.RFC3339, resp.Market.CloseTime); err == nil {
+		life.closes = t
+	}
+	return life, !life.opened.IsZero()
+}
+
+type cachedLife struct {
+	life    eventLife
+	known   bool
+	fetched time.Time
+}
+
+// supportedInterval reports whether a market class serves this bar width.
+func supportedInterval(class model.AssetClass, interval Interval) bool {
+	for _, r := range ReachFor(class) {
+		if r.Interval == interval {
+			return true
+		}
+	}
+	return false
+}
+
+// nearestInterval picks the closest bar width a class actually serves.
+//
+// Closest by duration rather than by position in a list: asking for 5m on a
+// venue that has 1m and 1h should give 1m, not whichever happens to be first.
+// Ties go to the finer bar, which loses no information.
+func nearestInterval(class model.AssetClass, want Interval) Interval {
+	available := ReachFor(class)
+	if len(available) == 0 {
+		return want
+	}
+	target := want.Duration()
+	best := available[0].Interval
+	bestGap := time.Duration(1<<62 - 1)
+	for _, r := range available {
+		gap := r.Interval.Duration() - target
+		if gap < 0 {
+			gap = -gap
+		}
+		if gap < bestGap || (gap == bestGap && r.Interval.Duration() < best.Duration()) {
+			best, bestGap = r.Interval, gap
+		}
+	}
+	return best
+}
+
+// clampToLife fits a requested window inside a contract's lifetime.
+//
+// A named range like "1 month" means the last month *of this market*, not the
+// last month of the calendar: a contract that settled in July has no history in
+// the month ending today, and returning nothing is a worse answer than
+// returning its final month. So the window slides back to end at settlement,
+// keeping the span the caller asked for, and is then trimmed at the day the
+// contract listed.
+func clampToLife(from, to, opened, closes time.Time) (time.Time, time.Time, bool) {
+	span := to.Sub(from)
+	if !closes.IsZero() && to.After(closes) {
+		to = closes
+		from = to.Add(-span)
+	}
+	if !opened.IsZero() && from.Before(opened) {
+		from = opened
+	}
+	if !from.Before(to) {
+		return time.Time{}, time.Time{}, false
+	}
+	return from, to, true
+}
+
+// maxSpanDays is the widest window one request may cover at this resolution.
+func maxSpanDays(class model.AssetClass, interval Interval) int {
+	for _, r := range ReachFor(class) {
+		if r.Interval == interval {
+			return r.MaxDays
+		}
+	}
+	return 0
+}
+
+// intervalCovering finds the finest bar width that can span this window.
+//
+// Reports false when the requested width already covers it, so a caller only
+// widens when it has to. An unmetered width (MaxDays 0) covers anything.
+func intervalCovering(class model.AssetClass, want Interval, span time.Duration) (Interval, bool) {
+	fits := func(i Interval) bool {
+		days := maxSpanDays(class, i)
+		return days == 0 || span <= time.Duration(days)*24*time.Hour
+	}
+	if fits(want) {
+		return want, false
+	}
+
+	best, found := want, false
+	for _, r := range ReachFor(class) {
+		if !fits(r.Interval) {
+			continue
+		}
+		// The finest width that still covers the span keeps the most detail.
+		if !found || r.Interval.Duration() < best.Duration() {
+			best, found = r.Interval, true
+		}
+	}
+	return best, found
 }

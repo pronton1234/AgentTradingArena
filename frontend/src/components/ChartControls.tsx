@@ -29,6 +29,21 @@ export const RANGES: { key: string; label: string; days: number }[] = [
   { key: "5y", label: "5Y", days: 1825 },
 ];
 
+/**
+ * How long a contract has been open, in days, or null for a market that has
+ * always existed.
+ *
+ * A prediction market is born when it lists and dies when it settles, so "1Y"
+ * on a contract that opened eight days ago is not a resolution problem — the
+ * year simply is not there. openedAt arrives in nanoseconds, as timestamps do
+ * everywhere else in this system.
+ */
+export function contractAgeDays(openedAt?: number): number | null {
+  if (!openedAt) return null;
+  const ms = openedAt / 1e6;
+  return Math.max(0, (Date.now() - ms) / 86_400_000);
+}
+
 /** Bars this range would need at this interval. Used to keep the two sensible. */
 function barsFor(rangeDays: number, interval: CandleInterval): number {
   const perDay: Record<CandleInterval, number> = {
@@ -41,17 +56,21 @@ export function ChartControls({
   interval,
   range,
   available,
+  openedAt,
   onInterval,
   onRange,
 }: {
   interval: CandleInterval;
   range: string;
   available: Reach[];
+  /** For an event contract: when it listed, in nanoseconds. */
+  openedAt?: number;
   onInterval: (i: CandleInterval) => void;
   onRange: (r: string) => void;
 }) {
   const reachFor = (i: CandleInterval) => available.find((a) => a.interval === i);
   const rangeDays = RANGES.find((r) => r.key === range)?.days ?? 30;
+  const age = contractAgeDays(openedAt);
 
   return (
     <div
@@ -97,11 +116,36 @@ export function ChartControls({
       </Group>
 
       <Group label="range">
-        {RANGES.map(({ key, label }) => (
-          <Pill key={key} active={range === key} onClick={() => onRange(key)}>
-            {label}
+        {RANGES.map(({ key, label, days }) => {
+          // A range longer than the contract has existed is not wrong — it
+          // returns the whole life — but offering it as if it were different
+          // from "all" is a button that lies about what it does.
+          const beyondLife = age !== null && days > age;
+          return (
+            <Pill
+              key={key}
+              active={range === key}
+              dim={beyondLife}
+              title={
+                beyondLife
+                  ? `This contract opened ${describeAge(age)} ago — this shows all of it`
+                  : undefined
+              }
+              onClick={() => onRange(key)}
+            >
+              {label}
+            </Pill>
+          );
+        })}
+        {age !== null && (
+          <Pill
+            active={range === "all"}
+            title={`Everything since it listed, ${describeAge(age)} ago`}
+            onClick={() => onRange("all")}
+          >
+            ALL
           </Pill>
-        ))}
+        )}
       </Group>
     </div>
   );
@@ -118,15 +162,26 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
+/** "8 days" / "16 months" — enough to judge what a range will show. */
+export function describeAge(days: number): string {
+  if (days < 1) return "today";
+  if (days < 45) return `${Math.round(days)} days`;
+  if (days < 730) return `${Math.round(days / 30)} months`;
+  return `${(days / 365).toFixed(1)} years`;
+}
+
 function Pill({
   active,
   disabled,
+  dim,
   title,
   onClick,
   children,
 }: {
   active: boolean;
   disabled?: boolean;
+  /** Offered, but it will not show what its label implies. */
+  dim?: boolean;
   title?: string;
   onClick: () => void;
   children: React.ReactNode;
@@ -143,7 +198,7 @@ function Pill({
         fontFamily: "var(--mono)",
         color: disabled ? "var(--ink-faint)" : active ? "var(--ground)" : "var(--ink-dim)",
         background: active ? "var(--amber)" : "transparent",
-        opacity: disabled ? 0.4 : 1,
+        opacity: disabled ? 0.4 : dim ? 0.55 : 1,
         cursor: disabled ? "not-allowed" : "pointer",
       }}
     >

@@ -307,8 +307,8 @@ export function Backtests({
             </button>
           </div>
           <p style={{ margin: "8px 0 0", fontSize: 11.5, color: "var(--ink-faint)" }}>
-            Every Coinbase pair and every listed stock. Prediction markets have no bar history, so
-            they cannot be backtested.
+            Every Coinbase pair and every listed stock. Prediction markets chart live, but a
+            contract that has already resolved cannot be backtested against honestly.
           </p>
         </Step>
 
@@ -391,7 +391,9 @@ export function Backtests({
         onClose={() => setSearchOpen(false)}
         onPick={(match) => {
           if (!match.chartable) {
-            setProblem(`${match.symbol} is a prediction market — those have no bar history to test against.`);
+            setProblem(
+              `${match.symbol} is a prediction market. You can chart it on the live page, but a contract that has already resolved cannot be backtested against honestly.`,
+            );
             return;
           }
           setMarkets((prev) =>

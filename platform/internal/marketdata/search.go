@@ -31,7 +31,9 @@ type Match struct {
 	Venue  string `json:"venue"`
 	// Quote currency for crypto, exchange for equities, close date for events.
 	Detail string `json:"detail,omitempty"`
-	// Whether bars can be drawn for it. Prediction markets cannot.
+	// Whether bars can be drawn for it. True everywhere now, including
+	// prediction markets, whose history reaches back to the day each contract
+	// listed.
 	Chartable bool `json:"chartable"`
 }
 
@@ -213,9 +215,9 @@ func (s *Search) events(ctx context.Context, term string) []Match {
 	for _, m := range matches {
 		m.Class = string(model.ClassEvent)
 		m.Venue = "KALSHI"
-		// No bar history worth drawing: thin, short-lived, quoted in
-		// probability. The chart says so rather than inventing a series.
-		m.Chartable = false
+		// Charts back to the day the contract listed. A period that traded
+		// shows its trades; a quiet one shows the midpoint of the book.
+		m.Chartable = true
 		out = append(out, m)
 	}
 	return out
@@ -270,16 +272,77 @@ func rank(all []Match, term string, limit int) []Match {
 	})
 
 	seen := map[string]bool{}
-	out := make([]Match, 0, limit)
+	deduped := make([]Match, 0, len(all))
 	for _, m := range all {
 		key := m.Class + ":" + m.Symbol
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		out = append(out, m)
+		deduped = append(deduped, m)
+	}
+	return withEveryVenueRepresented(deduped, limit)
+}
+
+// reservedPerClass is how many slots a matched venue is guaranteed.
+//
+// Two, because one looks like an accident and three starts crowding out the
+// venue somebody actually meant.
+const reservedPerClass = 2
+
+// withEveryVenueRepresented keeps one venue from burying the others.
+//
+// Ranking alone is not enough across venues. Searching "president" matched
+// seven stocks whose names begin with "Presidential" — a coincidence of prefix,
+// scored above every election contract, whose titles are questions that merely
+// contain the word. The result was a search box that looked like it had no
+// prediction markets in it at all.
+//
+// So each class that matched gets a small guaranteed allocation, taken in order
+// of how well its own best result scored, and the rest is filled by rank. A
+// search for "BTC" still leads with BTC-USD; a search for a phrase now shows
+// the venue that deals in phrases.
+func withEveryVenueRepresented(ranked []Match, limit int) []Match {
+	if len(ranked) <= limit {
+		return ranked
+	}
+
+	// Class order follows first appearance, which is already best-score order.
+	var order []string
+	byClass := map[string][]Match{}
+	for _, m := range ranked {
+		if _, ok := byClass[m.Class]; !ok {
+			order = append(order, m.Class)
+		}
+		byClass[m.Class] = append(byClass[m.Class], m)
+	}
+	if len(order) < 2 {
+		return ranked[:limit]
+	}
+
+	out := make([]Match, 0, limit)
+	taken := map[string]int{}
+	for _, class := range order {
+		for _, m := range byClass[class] {
+			if len(out) >= limit || taken[class] >= reservedPerClass {
+				break
+			}
+			out = append(out, m)
+			taken[class]++
+		}
+	}
+
+	// Everything else in plain rank order, skipping what the reservation took.
+	used := map[string]bool{}
+	for _, m := range out {
+		used[m.Class+":"+m.Symbol] = true
+	}
+	for _, m := range ranked {
 		if len(out) >= limit {
 			break
+		}
+		if !used[m.Class+":"+m.Symbol] {
+			out = append(out, m)
 		}
 	}
 	return out

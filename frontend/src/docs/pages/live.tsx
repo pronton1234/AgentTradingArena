@@ -35,7 +35,7 @@ export function Live({ ctx }: PageProps) {
         rows={[
           ["Crypto", "Every interval, years back. Minute bars from 2022 are served without complaint"],
           ["Equities", "1m for 7 days, 5m for 60 days, 1h for 730 days, 1d for a decade"],
-          ["Event contracts", "No bar history — only the current book"],
+          ["Event contracts", "1m for ~3 days, 1h for ~200 days, 1d back to the day the contract listed"],
         ]}
       />
       <P dim>
