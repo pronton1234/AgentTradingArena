@@ -1,0 +1,27 @@
+# Healthcare
+# US pharma, biotech and medical devices. Compiled 2026-08.
+LLY
+UNH
+JNJ
+ABBV
+MRK
+TMO
+ABT
+DHR
+AMGN
+PFE
+ELV
+CI
+ISRG
+VRTX
+REGN
+SYK
+BSX
+MDT
+GILD
+ZTS
+HCA
+MCK
+BDX
+EW
+IDXX

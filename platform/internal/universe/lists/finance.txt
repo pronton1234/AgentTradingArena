@@ -1,0 +1,25 @@
+# Financials
+# US banks, insurers and exchanges. Compiled 2026-08.
+JPM
+BAC
+WFC
+GS
+MS
+C
+BLK
+SPGI
+AXP
+SCHW
+CB
+PGR
+AON
+ICE
+CME
+COF
+TFC
+USB
+PNC
+AIG
+MET
+PRU
+TRV

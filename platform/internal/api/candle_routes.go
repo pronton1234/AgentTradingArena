@@ -8,6 +8,7 @@ import (
 
 	"github.com/pronton1234/agent-trading-arena/platform/internal/marketdata"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/model"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/universe"
 )
 
 // Bars for the chart.
@@ -20,6 +21,7 @@ func (s *Server) registerCandleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/candles/{symbol}", s.candles)
 	mux.HandleFunc("GET /api/search", s.searchInstruments)
 	mux.HandleFunc("GET /api/events/{ticker}", s.eventMarket)
+	mux.HandleFunc("GET /api/universes", s.universes)
 }
 
 // ranges the UI offers, and how far back each reaches.
@@ -152,4 +154,14 @@ func (s *Server) eventMarket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+// universes lists the pools an agent can be asked to choose from.
+//
+// Public and uncached-by-user: the lists are compiled into the binary, so this
+// is a constant. It carries each list's date because membership is a dated
+// snapshot rather than a live index feed, and a picker that hides that invites
+// somebody to mistake one for the other.
+func (s *Server) universes(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"universes": universe.List()})
 }

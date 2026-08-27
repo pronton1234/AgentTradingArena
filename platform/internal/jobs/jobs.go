@@ -12,15 +12,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/pronton1234/agent-trading-arena/platform/internal/billing"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/engineproc"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/marketdata"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/model"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/store"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/universe"
 )
 
 // SymbolSpec points the engine at one instrument's data file.
@@ -80,6 +81,12 @@ type Request struct {
 	// from the body. It is what a plan's limits are counted against, so a
 	// caller who could name it could run on somebody else's allowance.
 	OwnerUserID int64 `json:"-"`
+
+	// Universe names a pool the agent chooses from, instead of Symbols naming
+	// what it must trade. This is the difference between asking "how does this
+	// do on AAPL" and "what would this buy, out of the S&P 500" — the second is
+	// the question an actual trading agent faces.
+	Universe string `json:"universe,omitempty"`
 }
 
 type RequestAgent struct {
@@ -151,14 +158,28 @@ func NewQueue(st store.Store, runner *engineproc.Runner, resolver Resolver, opts
 
 // Submit validates a request and queues it, returning the new session.
 func (q *Queue) Submit(ctx context.Context, req Request) (*model.Session, error) {
+	// A named universe resolves to its members. Symbols stays the wire format
+	// below this point, so nothing downstream needs to know the difference.
+	if req.Universe != "" {
+		members, err := universe.Resolve(req.Universe)
+		if err != nil {
+			return nil, err
+		}
+		req.Symbols = members
+	}
+
 	if len(req.Symbols) == 0 {
 		return nil, fmt.Errorf("at least one symbol is required")
 	}
 	if len(req.Agents) == 0 {
 		return nil, fmt.Errorf("at least one agent is required")
 	}
-	if len(req.Symbols) > 10 {
-		return nil, fmt.Errorf("at most 10 symbols per backtest, got %d", len(req.Symbols))
+	// The cap is on hand-picked baskets, not on universes. Somebody typing ten
+	// tickers is choosing a portfolio by hand; naming a universe is asking the
+	// agent to choose, which is the point.
+	if req.Universe == "" && len(req.Symbols) > 10 {
+		return nil, fmt.Errorf(
+			"at most 10 hand-picked symbols; name a universe to let the agent choose from more")
 	}
 	if len(req.Agents) > 12 {
 		return nil, fmt.Errorf("at most 12 agents per backtest, got %d", len(req.Agents))
@@ -440,5 +461,5 @@ func newSessionID() string {
 
 // DataPath is the conventional cache location for one symbol's bars.
 func DataPath(dataDir, symbol, interval string) string {
-	return filepath.Join(dataDir, fmt.Sprintf("%s-%s.csv", symbol, interval))
+	return marketdata.BarsPath(dataDir, symbol, interval)
 }

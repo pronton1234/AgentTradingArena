@@ -74,6 +74,9 @@ lint: ## Clippy, go vet, tsc
 	cd platform && $(GO) vet ./...
 	cd frontend && npx tsc --noEmit
 
+warm: ## Fill the bar cache for a universe (UNIVERSE=tech, or all)
+	cd platform && go run ./cmd/warm -universe "$(UNIVERSE)"
+
 # --- run -------------------------------------------------------------------
 
 .PHONY: demo

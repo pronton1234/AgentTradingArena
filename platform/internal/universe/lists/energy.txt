@@ -1,0 +1,20 @@
+# Energy
+# US oil, gas and energy services. Compiled 2026-08.
+XOM
+CVX
+COP
+EOG
+SLB
+PSX
+MPC
+VLO
+OXY
+WMB
+KMI
+HAL
+DVN
+BKR
+FANG
+OKE
+TRGP
+APA
