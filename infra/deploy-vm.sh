@@ -167,8 +167,10 @@ bundle="$(mktemp -d)/arena-src.tar.gz"
 git archive --format=tar.gz -o "$bundle" HEAD
 echo "  $(du -h "$bundle" | cut -f1)"
 
+# sudo, because install.sh builds in here as root and leaves root-owned
+# output behind — the second deploy cannot clean up after the first otherwise.
 gcloud compute ssh "$INSTANCE" --zone "$ZONE" --project "$PROJECT_ID" \
-  --command "rm -rf /tmp/arena-src && mkdir -p /tmp/arena-src/data"
+  --command "sudo rm -rf /tmp/arena-src && mkdir -p /tmp/arena-src/data"
 gcloud compute scp --zone "$ZONE" --project "$PROJECT_ID" \
   "$bundle" "$INSTANCE:/tmp/arena-src.tar.gz"
 gcloud compute ssh "$INSTANCE" --zone "$ZONE" --project "$PROJECT_ID" \
