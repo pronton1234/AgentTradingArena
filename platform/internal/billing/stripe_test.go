@@ -268,3 +268,58 @@ func TestStripeErrorsCarryTheirMessage(t *testing.T) {
 		t.Fatalf("err = %v; the message from stripe was lost", err)
 	}
 }
+
+// Which shape a webhook arrives in depends on the API version pinned to the
+// endpoint in Stripe's dashboard, not on the version this code sends when it
+// calls out. Reading only one of them sets PeriodEnd to zero, and a cancelled
+// subscription with no period end drops to free immediately — taking away the
+// month somebody paid for.
+func TestPeriodEndIsReadFromEitherShape(t *testing.T) {
+	s := testStripe()
+	now := time.Now()
+
+	onTheSubscription := `{"type":"customer.subscription.updated","data":{"object":{
+		"customer":"cus_1","status":"active","current_period_end":1800000000,
+		"items":{"data":[{"price":{"id":"price_pro"}}]}}}}`
+
+	onTheItem := `{"type":"customer.subscription.updated","data":{"object":{
+		"customer":"cus_1","status":"active",
+		"items":{"data":[{"price":{"id":"price_pro"},"current_period_end":1800000000}]}}}}`
+
+	for name, payload := range map[string]string{
+		"on the subscription": onTheSubscription,
+		"on the item":         onTheItem,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, err := s.VerifyWebhook([]byte(payload), signed(t, payload, now), now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e.PeriodEnd.Unix() != 1800000000 {
+				t.Fatalf("PeriodEnd = %v (unix %d), want 1800000000", e.PeriodEnd, e.PeriodEnd.Unix())
+			}
+		})
+	}
+}
+
+// And the consequence, end to end: a cancellation whose period end went
+// missing must not silently downgrade somebody on the spot.
+func TestACancellationWithNoPeriodEndDoesNotStealTheMonth(t *testing.T) {
+	s := testStripe()
+	now := time.Now()
+	future := now.Add(20 * 24 * time.Hour).Unix()
+	payload := fmt.Sprintf(`{"type":"customer.subscription.deleted","data":{"object":{
+		"customer":"cus_1","status":"canceled",
+		"items":{"data":[{"price":{"id":"price_pro"},"current_period_end":%d}]}}}}`, future)
+
+	e, err := s.VerifyWebhook([]byte(payload), signed(t, payload, now), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.PeriodEnd.IsZero() {
+		t.Fatal("PeriodEnd was lost, so this cancellation would downgrade immediately")
+	}
+	if !e.PeriodEnd.After(now) {
+		t.Fatalf("PeriodEnd = %v, which is not in the future", e.PeriodEnd)
+	}
+}

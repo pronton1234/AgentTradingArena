@@ -282,6 +282,12 @@ func parseEvent(payload []byte) (*Event, error) {
 						Price struct {
 							ID string `json:"id"`
 						} `json:"price"`
+						// Newer Stripe API versions moved the billing period
+						// onto the item. Which shape arrives depends on the
+						// version pinned to the *webhook endpoint*, not on the
+						// version this code sends when it calls out, so both
+						// have to be read.
+						CurrentPeriodEnd int64 `json:"current_period_end"`
 					} `json:"data"`
 				} `json:"items"`
 			} `json:"object"`
@@ -298,8 +304,13 @@ func parseEvent(payload []byte) (*Event, error) {
 		Status:     obj.Status,
 		Tier:       Tier(obj.Metadata.Tier),
 	}
-	if obj.CurrentPeriodEnd > 0 {
-		e.PeriodEnd = time.Unix(obj.CurrentPeriodEnd, 0)
+	// Getting this wrong is not cosmetic: a cancelled subscription with no
+	// period end drops to free immediately, taking away the month somebody
+	// paid for.
+	if end := obj.CurrentPeriodEnd; end > 0 {
+		e.PeriodEnd = time.Unix(end, 0)
+	} else if items := obj.Items.Data; len(items) > 0 && items[0].CurrentPeriodEnd > 0 {
+		e.PeriodEnd = time.Unix(items[0].CurrentPeriodEnd, 0)
 	}
 	if id := obj.Metadata.UserID; id != "" {
 		e.UserID, _ = strconv.ParseInt(id, 10, 64)

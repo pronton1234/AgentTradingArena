@@ -140,6 +140,11 @@ localhost:8080/api/billing/webhook` to drive the flow locally, and note that
 the CLI prints its own signing secret which replaces the dashboard one while
 you are using it.
 
+The webhook endpoint carries its own API version, set in the dashboard. Newer
+versions moved the billing period from the subscription onto its items, so the
+parser reads both — but if you pin the endpoint to a version, note that it is
+that setting, not anything in this code, that decides the payload shape.
+
 Prices are named by ID, not by amount, so changing what a plan costs is done in
 Stripe — but the copy on the pricing page comes from `internal/billing/tiers.go`,
 so change both together or the page will advertise the old number.
