@@ -54,6 +54,19 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Fight one duel from a JSON job description.
+    Duel {
+        /// Path to the duel JSON, or `-` to read it from stdin.
+        #[arg(long)]
+        config: String,
+        /// Write the result here instead of stdout.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Use the deterministic built-in strategies instead of the agent
+        /// service, for smoke tests.
+        #[arg(long)]
+        builtin: bool,
+    },
     /// Run as a long-lived engine process, taking newline-delimited JSON
     /// commands on stdin. This is what the live arena drives.
     Live,
@@ -76,6 +89,11 @@ fn main() -> Result<()> {
             out,
             builtin,
         } => run_backtest(&config, out, builtin),
+        Command::Duel {
+            config,
+            out,
+            builtin,
+        } => run_duel(&config, out, builtin),
         Command::Demo {
             bars,
             interval,
@@ -95,6 +113,62 @@ fn emit(value: &serde_json::Value) {
     let mut stdout = std::io::stdout().lock();
     let _ = writeln!(stdout, "{value}");
     let _ = stdout.flush();
+}
+
+/// Fight one duel.
+///
+/// Each side is routed to whichever service serves it: a built-in strategy to
+/// the Python agent service, somebody's authored code to the sandbox. The
+/// endpoint is a property of the agent rather than of the job, because mixing
+/// the two is the normal case rather than the exception.
+fn run_duel(config_path: &str, out: Option<PathBuf>, builtin: bool) -> Result<()> {
+    let raw = if config_path == "-" {
+        std::io::read_to_string(std::io::stdin()).context("reading duel from stdin")?
+    } else {
+        std::fs::read_to_string(config_path)
+            .with_context(|| format!("reading duel file {config_path}"))?
+    };
+    let cfg: arena_sim::duel::DuelConfig =
+        serde_json::from_str(&raw).context("parsing duel JSON")?;
+
+    let timeout = Duration::from_millis(cfg.agent_timeout_ms);
+    let client: Box<dyn AgentClient> = if builtin {
+        // Each side gets its own strategy, or the duel would be a strategy
+        // playing itself.
+        Box::new(
+            arena_sim::agent::RoutingAgent::new(Box::new(BuiltinAgent::new(&cfg.opponent.strategy)))
+                .route(
+                    cfg.challenger.agent_id,
+                    Box::new(BuiltinAgent::new(&cfg.challenger.strategy)),
+                ),
+        )
+    } else {
+        let default = HttpAgent::new(&cfg.agent_url, timeout);
+        default
+            .health(&cfg.agent_url)
+            .context("agent service health check failed; start it or pass --builtin")?;
+        let mut router = arena_sim::agent::RoutingAgent::new(Box::new(default));
+        for spec in [&cfg.challenger, &cfg.opponent] {
+            if let Some(endpoint) = &spec.endpoint {
+                router = router.route(spec.agent_id, Box::new(HttpAgent::new(endpoint, timeout)));
+            }
+        }
+        Box::new(router)
+    };
+
+    let result = arena_sim::duel::run(&cfg, client.as_ref(), &mut |p: Progress| {
+        emit(&serde_json::json!({ "type": "progress", "data": p }));
+    })?;
+
+    match out {
+        Some(path) => {
+            std::fs::write(&path, serde_json::to_string(&result)?)
+                .with_context(|| format!("writing result to {}", path.display()))?;
+            emit(&serde_json::json!({ "type": "written", "path": path }));
+        }
+        None => emit(&serde_json::json!({ "type": "result", "data": result })),
+    }
+    Ok(())
 }
 
 fn run_backtest(config_path: &str, out: Option<PathBuf>, builtin: bool) -> Result<()> {
@@ -223,6 +297,7 @@ fn run_demo(bars: usize, interval: &str, as_json: bool) -> Result<()> {
                 strategy: s.to_string(),
                 config: serde_json::json!({}),
                 risk_limits: None,
+                endpoint: None,
             })
             .collect(),
         ..Default::default()

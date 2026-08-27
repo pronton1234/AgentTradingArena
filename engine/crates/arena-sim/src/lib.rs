@@ -6,6 +6,7 @@ pub mod backtest;
 pub mod builtin;
 pub mod contract;
 pub mod data;
+pub mod duel;
 pub mod engine;
 pub mod fillmodel;
 pub mod indicators;

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/pronton1234/agent-trading-arena/platform/internal/elo"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/model"
 )
 
@@ -57,6 +58,19 @@ type Store interface {
 	ListModelKeys(ctx context.Context, userID int64) ([]model.ModelKey, error)
 	DeleteModelKey(ctx context.Context, userID int64, provider string) error
 	ModelKeyForAgent(ctx context.Context, agentID int64) (provider, ciphertext, baseURL, model string, err error)
+
+	// The ladder.
+	Rating(ctx context.Context, agentID int64, market elo.Market) (elo.Rating, error)
+	PutRating(ctx context.Context, r elo.Rating) error
+	Leaderboard(ctx context.Context, market elo.Market, limit int) ([]model.LadderEntry, error)
+	RatedOpponents(ctx context.Context, market elo.Market, exclude int64, rating float64) ([]model.LadderEntry, error)
+
+	CreateDuel(ctx context.Context, d *model.Duel) error
+	FinishDuel(ctx context.Context, id string, outcome model.DuelOutcome, result json.RawMessage) error
+	FailDuel(ctx context.Context, id, reason string) error
+	GetDuel(ctx context.Context, id string) (*model.Duel, error)
+	DuelReplay(ctx context.Context, id string) (json.RawMessage, error)
+	ListDuels(ctx context.Context, agentID int64, limit int) ([]model.Duel, error)
 
 	// Sessions
 	CreateSession(ctx context.Context, s *model.Session) error

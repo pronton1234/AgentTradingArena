@@ -9,12 +9,17 @@
 //! is an agent whose backtest lied.
 
 use crate::contract::{DecisionRequest, DecisionResponse};
+use arena_core::AgentId;
 use anyhow::{Context, Result};
 use std::time::{Duration, Instant};
 
-pub trait AgentClient: Send {
+pub trait AgentClient: Send + Sync {
     /// Ask the agent for a decision. Implementations must not panic: a
     /// misbehaving agent should cost that agent its turn, never the session.
+    ///
+    /// `Sync` as well as `Send` because clients are wrapped: a duel puts a
+    /// forfeit tracker around whatever it was given, and that decorator holds a
+    /// shared reference to the client it wraps.
     fn decide(&self, req: &DecisionRequest) -> DecisionResponse;
 }
 
@@ -125,11 +130,11 @@ impl AgentClient for HoldAgent {
 /// full driver without standing up a Python service.
 pub struct FnAgent<F>(pub F)
 where
-    F: Fn(&DecisionRequest) -> DecisionResponse + Send;
+    F: Fn(&DecisionRequest) -> DecisionResponse + Send + Sync;
 
 impl<F> AgentClient for FnAgent<F>
 where
-    F: Fn(&DecisionRequest) -> DecisionResponse + Send,
+    F: Fn(&DecisionRequest) -> DecisionResponse + Send + Sync,
 {
     fn decide(&self, req: &DecisionRequest) -> DecisionResponse {
         (self.0)(req)
@@ -206,5 +211,40 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(a.decide(&dummy_request()).reasoning.thesis, "test");
+    }
+}
+
+/// Sends each agent's decisions to whichever service serves it.
+///
+/// A duel usually mixes kinds: a built-in strategy from the Python service on
+/// one side and a stranger's sandboxed code on the other. The engine's per-bar
+/// loop takes a single client, so routing happens here rather than by
+/// threading a client through every call site — the request already carries the
+/// agent id, which is all the routing needs.
+pub struct RoutingAgent {
+    routes: std::collections::HashMap<AgentId, Box<dyn AgentClient>>,
+    fallback: Box<dyn AgentClient>,
+}
+
+impl RoutingAgent {
+    pub fn new(fallback: Box<dyn AgentClient>) -> Self {
+        Self {
+            routes: std::collections::HashMap::new(),
+            fallback,
+        }
+    }
+
+    pub fn route(mut self, agent: AgentId, client: Box<dyn AgentClient>) -> Self {
+        self.routes.insert(agent, client);
+        self
+    }
+}
+
+impl AgentClient for RoutingAgent {
+    fn decide(&self, req: &DecisionRequest) -> DecisionResponse {
+        self.routes
+            .get(&req.agent_id)
+            .unwrap_or(&self.fallback)
+            .decide(req)
     }
 }

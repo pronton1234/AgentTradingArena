@@ -324,3 +324,51 @@ type ModelKey struct {
 	Model     string    `json:"model,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
+
+// LadderEntry is one row of a market's ladder.
+type LadderEntry struct {
+	Rank       int     `json:"rank"`
+	AgentID    int64   `json:"agent_id"`
+	AgentName  string  `json:"agent_name"`
+	Kind       string  `json:"kind"`
+	OwnerLabel string  `json:"owner_label,omitempty"`
+	Market     string  `json:"market"`
+	Rating     float64 `json:"rating"`
+	// A word for the number, because "1240" means nothing on its own.
+	Tier   string `json:"tier"`
+	Games  int    `json:"games"`
+	Wins   int    `json:"wins"`
+	Losses int    `json:"losses"`
+	Draws  int    `json:"draws"`
+	// True for the example agents, whose ratings are pegged.
+	Fixed bool `json:"fixed"`
+}
+
+// Duel is one head-to-head match.
+type Duel struct {
+	ID           string `json:"id"`
+	Market       string `json:"market"`
+	Seed         int64  `json:"seed"`
+	ChallengerID int64  `json:"challenger_id"`
+	OpponentID   int64  `json:"opponent_id"`
+	// Whether the two shared an order book and could fill each other.
+	Interference bool   `json:"interference"`
+	Status       string `json:"status"`
+	// "challenger_wins", "opponent_wins" or "draw".
+	Outcome string  `json:"outcome,omitempty"`
+	Margin  float64 `json:"margin"`
+	FromTs  int64   `json:"from_ts"`
+	ToTs    int64   `json:"to_ts"`
+	Error   string  `json:"error,omitempty"`
+
+	CreatedAt  time.Time  `json:"created_at"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
+// DuelOutcome is the summary written back when a duel finishes.
+type DuelOutcome struct {
+	Outcome string
+	Margin  float64
+	FromTs  int64
+	ToTs    int64
+}

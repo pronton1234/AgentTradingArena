@@ -219,6 +219,49 @@ CREATE TABLE IF NOT EXISTS model_keys (
   UNIQUE(user_id, provider)
 );
 CREATE INDEX IF NOT EXISTS idx_model_keys_user ON model_keys(user_id);
+
+-- One agent's standing in one market. Crypto and equities only.
+CREATE TABLE IF NOT EXISTS ratings (
+  agent_id   INTEGER NOT NULL,
+  market     TEXT NOT NULL,
+  rating     REAL NOT NULL,
+  games      INTEGER NOT NULL DEFAULT 0,
+  wins       INTEGER NOT NULL DEFAULT 0,
+  losses     INTEGER NOT NULL DEFAULT 0,
+  draws      INTEGER NOT NULL DEFAULT 0,
+  -- The example agents are pegged, so the ladder has stable rungs.
+  fixed      INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (agent_id, market)
+);
+CREATE INDEX IF NOT EXISTS idx_ratings_board ON ratings(market, rating DESC);
+
+-- One fought duel.
+--
+-- The full result is kept as JSON because the browser replays it bar by bar:
+-- both equity curves, every fill and every line of reasoning. Splitting that
+-- into columns would mean reassembling it on every view, and it is never
+-- queried by its parts.
+CREATE TABLE IF NOT EXISTS duels (
+  id            TEXT PRIMARY KEY,
+  market        TEXT NOT NULL,
+  seed          INTEGER NOT NULL,
+  challenger_id INTEGER NOT NULL,
+  opponent_id   INTEGER NOT NULL,
+  interference  INTEGER NOT NULL DEFAULT 1,
+  status        TEXT NOT NULL DEFAULT 'queued',
+  outcome       TEXT NOT NULL DEFAULT '',
+  margin        REAL NOT NULL DEFAULT 0,
+  from_ts       INTEGER NOT NULL DEFAULT 0,
+  to_ts         INTEGER NOT NULL DEFAULT 0,
+  error         TEXT NOT NULL DEFAULT '',
+  result        TEXT NOT NULL DEFAULT '',
+  created_at    INTEGER NOT NULL,
+  finished_at   INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_duels_recent ON duels(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_duels_challenger ON duels(challenger_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_duels_opponent ON duels(opponent_id, created_at DESC);
 `
 
 // addedColumns are columns introduced after a table first shipped.

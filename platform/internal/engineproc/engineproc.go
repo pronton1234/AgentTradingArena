@@ -68,12 +68,34 @@ func (r *Runner) Available() error {
 	return nil
 }
 
-// RunBacktest streams a job to the engine and returns the raw result JSON.
+// RunBacktest streams a backtest job to the engine and returns the raw result.
 //
 // `onProgress` is called for each progress event; it must not block for long,
 // since it runs on the pipe-reading path.
 func (r *Runner) RunBacktest(
 	ctx context.Context,
+	job any,
+	onProgress func(Progress),
+) (json.RawMessage, error) {
+	return r.run(ctx, "backtest", job, onProgress)
+}
+
+// RunDuel streams a duel job and returns the raw result.
+//
+// The same transport as a backtest, down to the 64MB scanner buffer: a duel
+// result carries two equity curves, every fill and every line of reasoning,
+// because the browser replays it bar by bar.
+func (r *Runner) RunDuel(
+	ctx context.Context,
+	job any,
+	onProgress func(Progress),
+) (json.RawMessage, error) {
+	return r.run(ctx, "duel", job, onProgress)
+}
+
+func (r *Runner) run(
+	ctx context.Context,
+	subcommand string,
 	job any,
 	onProgress func(Progress),
 ) (json.RawMessage, error) {
@@ -84,7 +106,7 @@ func (r *Runner) RunBacktest(
 
 	// `--config -` reads the job from stdin, so a job never has to be written to
 	// a temporary file that could outlive the process or leak its contents.
-	cmd := exec.CommandContext(ctx, r.EnginePath, "backtest", "--config", "-")
+	cmd := exec.CommandContext(ctx, r.EnginePath, subcommand, "--config", "-")
 	cmd.Stdin = strings.NewReader(string(payload))
 
 	stdout, err := cmd.StdoutPipe()

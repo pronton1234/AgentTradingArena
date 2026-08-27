@@ -18,6 +18,7 @@ import (
 	"github.com/pronton1234/agent-trading-arena/platform/internal/arena"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/auth"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/config"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/duel"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/engineproc"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/jobs"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/llmbroker"
@@ -144,6 +145,19 @@ func run() error {
 			"agents will not be able to call a model")
 	}
 
+	// The ladder. Duels need the engine to run them; without one they are
+	// simply unavailable rather than half-working.
+	var duels *duel.Service
+	if err := runner.Available(); err == nil {
+		duels = duel.New(st, runner, log)
+		duels.DataDir = cfg.DataDir
+		duels.AgentURL = cfg.AgentServiceURL
+		duels.SandboxURL = cfg.SandboxURL
+		log.Info("duels enabled", "sandbox", cfg.SandboxURL != "")
+	} else {
+		log.Info("duels disabled (no engine binary)")
+	}
+
 	srv := &api.Server{
 		Store:        st,
 		Queue:        queue,
@@ -157,6 +171,7 @@ func run() error {
 		Broker:       broker,
 		SecretBox:    secretBox,
 		SandboxToken: cfg.SandboxToken,
+		Duels:        duels,
 		// 120 authenticated requests a minute per key: enough for an owner to
 		// poll their agent's standing, far short of monopolising the service.
 		Limiter: api.NewRateLimiter(120, time.Minute),

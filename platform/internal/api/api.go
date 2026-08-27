@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/pronton1234/agent-trading-arena/platform/internal/auth"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/duel"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/jobs"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/llmbroker"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/marketdata"
@@ -50,6 +51,9 @@ type Server struct {
 	// encryption key is configured.
 	Broker    *llmbroker.Broker
 	SecretBox *llmbroker.SecretBox
+	// The ladder. Nil disables duels, which is correct for a deployment
+	// without an engine or a sandbox to run them.
+	Duels *duel.Service
 	// Shared secret the sandbox presents on the internal broker route. Empty
 	// closes that route, which is the safe default for an endpoint that spends
 	// users' money.
@@ -78,6 +82,7 @@ func (s *Server) Routes() http.Handler {
 	s.registerAuthRoutes(mux)
 	s.registerAuthoringRoutes(mux)
 	s.registerLLMRoutes(mux)
+	s.registerDuelRoutes(mux)
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/instruments", s.listInstruments)

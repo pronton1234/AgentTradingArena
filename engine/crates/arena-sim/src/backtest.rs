@@ -69,6 +69,13 @@ pub struct AgentSpec {
     pub config: serde_json::Value,
     #[serde(default)]
     pub risk_limits: Option<RiskLimits>,
+    /// Where this particular agent is served, when it is not the job's default.
+    ///
+    /// A duel routinely puts a built-in strategy from the Python service on one
+    /// side and somebody's sandboxed code on the other, so the endpoint has to
+    /// be a property of the agent rather than of the job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -902,6 +909,7 @@ mod tests {
                 strategy: strategy.into(),
                 config: serde_json::json!({}),
                 risk_limits: None,
+                endpoint: None,
             }],
             warmup_bars: 5,
             llm_every_n: 0,
