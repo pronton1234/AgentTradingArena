@@ -26,6 +26,7 @@ import type {
   BuildTurn,
   EventMarket,
   LiveRun,
+  LiveRunDetail,
   LiveRunList,
 } from "./types";
 
@@ -149,6 +150,10 @@ export const api = {
   }): Promise<LiveRun> {
     return post<LiveRun>("/api/live-runs", body);
   },
+
+  /** One run: its equity curve and what it has been thinking. */
+  liveRun: (id: string, signal?: AbortSignal) =>
+    get<LiveRunDetail>(`/api/live-runs/${encodeURIComponent(id)}`, signal),
 
   stopLiveRun: (id: string) =>
     post<{ stopped: boolean }>(`/api/live-runs/${encodeURIComponent(id)}/stop`, {}),

@@ -553,6 +553,14 @@ func (s *Server) sessionEquity(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "an agent id is required")
 		return
 	}
+	// A live run's session id is the run id, and a private run's equity is its
+	// owner's business. Without this, anybody holding the id could read the
+	// curve — and "the id is not in a public listing" is not access control.
+	if !s.mayReadSession(r, r.PathValue("id")) {
+		writeError(w, http.StatusNotFound, "no such session")
+		return
+	}
+
 	points, err := s.Store.ListEquity(r.Context(), r.PathValue("id"), agentID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

@@ -602,6 +602,17 @@ export interface LiveRun {
   stopped_at?: string;
 }
 
+/** One live run, with everything needed to watch it. */
+export interface LiveRunDetail {
+  run: LiveRun;
+  /** True while it is actually trading on this machine. */
+  live: boolean;
+  /** Equity over the life of the run, oldest first. */
+  equity: EquityPoint[];
+  /** What it has been thinking, newest first. */
+  reasoning: ReasoningEvent[];
+}
+
 export interface LiveRunList {
   runs: LiveRun[];
   /** How many may run at once on this account. */

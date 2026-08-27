@@ -12,8 +12,10 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "../api/client";
 import { UpgradePrompt } from "../components/UpgradePrompt";
 import { InstrumentSearch, useSearchHotkey } from "../components/InstrumentSearch";
-import { money } from "../lib/format";
-import type { LiveRun, Match, SavedAgent } from "../api/types";
+import { money, percent } from "../lib/format";
+import { Chart } from "../components/Chart";
+import { ReasoningFeed } from "../components/ReasoningFeed";
+import type { LiveRun, LiveRunDetail, Match, SavedAgent } from "../api/types";
 
 const TICKS = [
   { label: "1 min", seconds: 60 },
@@ -46,6 +48,7 @@ export function LiveRuns({
   const [problem, setProblem] = useState("");
   const [paywall, setPaywall] = useState<ApiError | null>(null);
   const [picking, setPicking] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
   useSearchHotkey(() => setPicking(true));
 
   const refresh = useCallback(() => {
@@ -309,7 +312,14 @@ export function LiveRuns({
             </h2>
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               {runs.map((run) => (
-                <RunCard key={run.id} run={run} onStop={() => stop(run.id)} onToggle={() => toggle(run)} />
+                <RunCard
+                  key={run.id}
+                  run={run}
+                  open={open === run.id}
+                  onOpen={() => setOpen(open === run.id ? null : run.id)}
+                  onStop={() => stop(run.id)}
+                  onToggle={() => toggle(run)}
+                />
               ))}
             </div>
           </>
@@ -334,10 +344,14 @@ export function LiveRuns({
 
 function RunCard({
   run,
+  open,
+  onOpen,
   onStop,
   onToggle,
 }: {
   run: LiveRun;
+  open: boolean;
+  onOpen: () => void;
   onStop: () => void;
   onToggle: () => void;
 }) {
@@ -352,12 +366,9 @@ function RunCard({
         borderRadius: 9,
         background: "var(--ground-raised)",
         padding: "13px 15px",
-        display: "flex",
-        alignItems: "center",
-        gap: 14,
-        flexWrap: "wrap",
       }}
     >
+    <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
           <span style={{ fontSize: 14, color: "var(--ink)" }}>{run.agent_name}</span>
@@ -390,6 +401,128 @@ function RunCard({
           </button>
         </>
       )}
+      <button onClick={onOpen} style={smallButton}>
+        {open ? "Hide" : "Watch"}
+      </button>
+    </div>
+
+    {open && <RunDetail id={run.id} startingCash={run.starting_cash} agentID={run.agent_id} />}
+    </div>
+  );
+}
+
+/**
+ * What a run has actually done: its equity against where it started, and what
+ * it was thinking when it acted.
+ *
+ * Loaded on demand rather than with the list. Somebody with three runs is
+ * usually watching one of them, and fetching every curve and transcript to
+ * render three collapsed rows would be work nobody asked for.
+ */
+function RunDetail({
+  id,
+  startingCash,
+  agentID,
+}: {
+  id: string;
+  startingCash: number;
+  agentID: number;
+}) {
+  const [detail, setDetail] = useState<LiveRunDetail | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let stop = false;
+    const load = () => {
+      api
+        .liveRun(id)
+        .then((d) => { if (!stop) setDetail(d); })
+        .catch(() => { if (!stop) setFailed(true); });
+    };
+    load();
+    // A run decides in minutes; polling on that scale is plenty and costs far
+    // less than a websocket topic per run would.
+    const timer = window.setInterval(load, 20_000);
+    return () => {
+      stop = true;
+      window.clearInterval(timer);
+    };
+  }, [id]);
+
+  if (failed) {
+    return <Detail>Could not load this run.</Detail>;
+  }
+  if (!detail) {
+    return <Detail>Loading…</Detail>;
+  }
+
+  const points = detail.equity.map((p) => ({ x: p.ts / 1e6, y: p.equity }));
+  const last = detail.equity[detail.equity.length - 1];
+  const move = last ? (last.equity - startingCash) / startingCash : 0;
+  const up = move >= 0;
+
+  return (
+    <div style={{ marginTop: 14, paddingTop: 14, borderTop: "1px solid var(--rule-faint)" }}>
+      {points.length === 0 ? (
+        <Detail>
+          {detail.live
+            ? "Nothing decided yet — the first tick has not landed."
+            : "This run recorded no equity."}
+        </Detail>
+      ) : (
+        <>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 6 }}>
+            <span className="num" style={{ fontSize: 20, color: "var(--ink)" }}>
+              {money(last!.equity, 0)}
+            </span>
+            <span
+              className="num"
+              style={{ fontSize: 13, color: up ? "var(--green)" : "var(--red)" }}
+            >
+              {percent(move, 2, true)}
+            </span>
+            <span style={{ fontSize: 11, color: "var(--ink-faint)" }}>
+              against {money(startingCash, 0)} to start
+            </span>
+          </div>
+          <Chart
+            series={[{ key: "equity", label: "equity", color: up ? "var(--green)" : "var(--red)", points }]}
+            height={170}
+            // Anchor the axis to the starting balance: a curve that never shows
+            // the line it began at makes a 0.4% wobble look like a collapse.
+            includeY={startingCash}
+            fillFirst
+            xFormat={(v) =>
+              new Date(v).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+            }
+          />
+        </>
+      )}
+
+      <div style={{ marginTop: 12 }}>
+        <div className="label" style={{ fontSize: 10, color: "var(--ink-label)", marginBottom: 6 }}>
+          What it has been thinking
+        </div>
+        <div style={{ maxHeight: 220, overflowY: "auto" }}>
+          <ReasoningFeed events={detail.reasoning} filterAgent={agentID} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Detail({ children }: { children: React.ReactNode }) {
+  return (
+    <div
+      style={{
+        marginTop: 14,
+        paddingTop: 14,
+        borderTop: "1px solid var(--rule-faint)",
+        fontSize: 12.5,
+        color: "var(--ink-dim)",
+      }}
+    >
+      {children}
     </div>
   );
 }

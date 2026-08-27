@@ -146,12 +146,32 @@ func (s *Server) getLiveRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// The equity curve and the reasoning are what somebody actually came to
+	// look at. Both are already persisted against the session id, which for a
+	// live run is the run id — so this is a read, not new bookkeeping.
+	equity, err := s.Store.ListEquity(r.Context(), run.ID, run.AgentID)
+	if err != nil {
+		s.Log.Info("could not read live run equity", "run", run.ID, "err", err)
+	}
+	if equity == nil {
+		equity = []model.EquityPoint{}
+	}
+	reasoning, err := s.Store.ListReasoning(r.Context(), run.ID, intQuery(r, "reasoning", 40))
+	if err != nil {
+		s.Log.Info("could not read live run reasoning", "run", run.ID, "err", err)
+	}
+	if reasoning == nil {
+		reasoning = []model.ReasoningEvent{}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"run": run,
 		// Nil when the run is not live on this machine — finished, or started
 		// before a restart.
-		"state": s.LiveRuns.Snapshot(run.ID),
-		"live":  s.LiveRuns.Running(run.ID),
+		"state":     s.LiveRuns.Snapshot(run.ID),
+		"live":      s.LiveRuns.Running(run.ID),
+		"equity":    equity,
+		"reasoning": reasoning,
 	})
 }
 
@@ -202,4 +222,26 @@ func (s *Server) publicLiveRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+}
+
+// mayReadSession reports whether the caller can see a session's contents.
+//
+// Almost every session is public — a backtest anybody can open, the arena
+// everybody watches. The exception is a live run somebody chose to keep to
+// themselves, and this is the one place that distinction has to be enforced,
+// because a live run's session id *is* its run id.
+func (s *Server) mayReadSession(r *http.Request, sessionID string) bool {
+	run, err := s.Store.GetLiveRun(r.Context(), sessionID)
+	if err != nil {
+		// Not a live run at all: an ordinary session, readable as before.
+		return true
+	}
+	if run.Public {
+		return true
+	}
+	if s.Auth == nil {
+		return false
+	}
+	user, ok := s.Auth.UserFromRequest(r)
+	return ok && user.ID == run.OwnerUserID
 }
