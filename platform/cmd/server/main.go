@@ -243,6 +243,7 @@ func run() error {
 		Auth:         authService,
 		Google:       google,
 		Billing:      billingService,
+		Kalshi:       kalshiFeed,
 		Broker:       broker,
 		SecretBox:    secretBox,
 		SandboxToken: cfg.SandboxToken,

@@ -110,3 +110,18 @@ export function probability(value: number, decimals?: number): string {
 export function quoteFormatter(assetClass?: string): (v: number, d?: number) => string {
   return assetClass === "event" ? probability : price;
 }
+
+/**
+ * A large count at a glance: 3.9M rather than 3,889,384.
+ *
+ * For volumes and open interest, where the magnitude is the information and
+ * the last five digits are noise.
+ */
+export function compact(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  const abs = Math.abs(value);
+  if (abs >= 1e9) return `${(value / 1e9).toFixed(1)}B`;
+  if (abs >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
+  if (abs >= 1e3) return `${(value / 1e3).toFixed(1)}K`;
+  return value.toFixed(2);
+}

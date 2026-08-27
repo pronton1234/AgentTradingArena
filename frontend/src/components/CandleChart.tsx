@@ -15,7 +15,7 @@ import {
   type Candle, type Viewport,
   barAt, clampViewport, panBy, priceScale, visible, zoomAt,
 } from "../lib/candles";
-import { quoteFormatter } from "../lib/format";
+import { compact, quoteFormatter } from "../lib/format";
 
 export interface TradeMarker {
   ts: number;
@@ -55,6 +55,12 @@ export function CandleChart({
   assetClass?: string;
 }) {
   const fmtPrice = quoteFormatter(assetClass);
+  // An event contract is drawn as a probability line, the way the venue that
+  // sells it draws it. Candles encode open/high/low/close, which is meaningful
+  // for something with continuous two-sided flow; a thin prediction market
+  // mostly has periods with no trade at all, and drawing those as bars fills
+  // the chart with degenerate one-pixel candles that carry no information.
+  const asLine = assetClass === "event";
   const host = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(900);
   const [view, setView] = useState<Viewport>({ start: 0, count: 120 });
@@ -236,33 +242,43 @@ export function CandleChart({
           );
         })}
 
-        {/* candles */}
-        {shown.map((b, i) => {
-          const up = b.c >= b.o;
-          const colour = up ? "var(--candle-up)" : "var(--candle-down)";
-          const x = xOf(i);
-          const top = yOf(Math.max(b.o, b.c));
-          const bottom = yOf(Math.min(b.o, b.c));
-          const hot = hoveredIndex === clamped.start + i;
-          return (
-            <g key={b.ts} opacity={hoveredIndex < 0 || hot ? 1 : 0.55}>
-              <line
-                x1={x} x2={x} y1={yOf(b.h)} y2={yOf(b.l)}
-                stroke={colour} strokeWidth={hot ? 1.75 : 1}
-              />
-              <rect
-                x={x - bodyWidth / 2}
-                y={top}
-                width={bodyWidth}
-                // A doji has zero body height and would vanish entirely.
-                height={Math.max(1, bottom - top)}
-                fill={colour}
-                stroke={hot ? "var(--ink)" : "none"}
-                strokeWidth={hot ? 0.75 : 0}
-              />
-            </g>
-          );
-        })}
+        {/* the price itself: a line for a probability, candles for a price */}
+        {asLine ? (
+          <ProbabilityLine
+            bars={shown}
+            xOf={xOf}
+            yOf={yOf}
+            baseline={PAD.top + priceHeight}
+            hoveredIndex={hoveredIndex - clamped.start}
+          />
+        ) : (
+          shown.map((b, i) => {
+            const up = b.c >= b.o;
+            const colour = up ? "var(--candle-up)" : "var(--candle-down)";
+            const x = xOf(i);
+            const top = yOf(Math.max(b.o, b.c));
+            const bottom = yOf(Math.min(b.o, b.c));
+            const hot = hoveredIndex === clamped.start + i;
+            return (
+              <g key={b.ts} opacity={hoveredIndex < 0 || hot ? 1 : 0.55}>
+                <line
+                  x1={x} x2={x} y1={yOf(b.h)} y2={yOf(b.l)}
+                  stroke={colour} strokeWidth={hot ? 1.75 : 1}
+                />
+                <rect
+                  x={x - bodyWidth / 2}
+                  y={top}
+                  width={bodyWidth}
+                  // A doji has zero body height and would vanish entirely.
+                  height={Math.max(1, bottom - top)}
+                  fill={colour}
+                  stroke={hot ? "var(--ink)" : "none"}
+                  strokeWidth={hot ? 0.75 : 0}
+                />
+              </g>
+            );
+          })
+        )}
 
         {/* agent trades */}
         {placedMarkers.map(({ marker, x, y }, i) => (
@@ -312,7 +328,7 @@ export function CandleChart({
         )}
       </svg>
 
-      {cursor && hovered && <Readout bar={hovered} x={cursor.x} width={width} format={fmtPrice} />}
+      {cursor && hovered && <Readout bar={hovered} x={cursor.x} width={width} format={fmtPrice} single={asLine} />}
     </div>
   );
 }
@@ -323,12 +339,19 @@ function Readout({
   x,
   width,
   format,
+  single,
 }: {
   bar: Candle;
   x: number;
   width: number;
   /** The same formatter the axis uses, so the two agree. */
   format: (v: number, d?: number) => string;
+  /**
+   * One number instead of four. A line chart plots the close and nothing else,
+   * so quoting an open, high and low next to it would describe a shape that is
+   * not on the screen.
+   */
+  single?: boolean;
 }) {
   const up = bar.c >= bar.o;
   const decimals = bar.c < 10 ? 4 : bar.c < 1000 ? 2 : 2;
@@ -359,11 +382,19 @@ function Readout({
           month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
         })}
       </div>
-      <span style={{ color: "var(--ink-faint)" }}>O</span> {format(bar.o, decimals)}{"  "}
-      <span style={{ color: "var(--ink-faint)" }}>H</span> {format(bar.h, decimals)}{"  "}
-      <span style={{ color: "var(--ink-faint)" }}>L</span> {format(bar.l, decimals)}{"  "}
-      <span style={{ color: "var(--ink-faint)" }}>C</span>{" "}
-      <span style={{ color: up ? "var(--green)" : "var(--red)" }}>{format(bar.c, decimals)}</span>
+      {single ? (
+        <span style={{ color: up ? "var(--green)" : "var(--red)", fontSize: 12 }}>
+          {format(bar.c, decimals)}
+        </span>
+      ) : (
+        <>
+          <span style={{ color: "var(--ink-faint)" }}>O</span> {format(bar.o, decimals)}{"  "}
+          <span style={{ color: "var(--ink-faint)" }}>H</span> {format(bar.h, decimals)}{"  "}
+          <span style={{ color: "var(--ink-faint)" }}>L</span> {format(bar.l, decimals)}{"  "}
+          <span style={{ color: "var(--ink-faint)" }}>C</span>{" "}
+          <span style={{ color: up ? "var(--green)" : "var(--red)" }}>{format(bar.c, decimals)}</span>
+        </>
+      )}
       {bar.v > 0 && (
         <>
           {"  "}
@@ -378,6 +409,80 @@ function priceAt(y: number, scale: { min: number; max: number }, top: number, h:
   return scale.max - ((y - top) / h) * (scale.max - scale.min);
 }
 
+/**
+ * A prediction market's probability over time.
+ *
+ * One line and an area under it, which is how the venue selling these draws
+ * them — and the right shape for the data. Most periods in a thin contract have
+ * no trade, so the honest bar for them is flat; a chart of flat bars is a chart
+ * of nothing. A line says "the market thought 21% here and 19% there" without
+ * pretending each period had a range it did not.
+ *
+ * Green or red by where it ended against where it started, matching the change
+ * figure in the header.
+ */
+function ProbabilityLine({
+  bars,
+  xOf,
+  yOf,
+  baseline,
+  hoveredIndex,
+}: {
+  bars: Candle[];
+  xOf: (i: number) => number;
+  yOf: (p: number) => number;
+  /** The bottom of the price plot, where the area fill closes. */
+  baseline: number;
+  hoveredIndex: number;
+}) {
+  if (bars.length === 0) return null;
+
+  const points = bars.map((b, i) => `${xOf(i).toFixed(2)},${yOf(b.c).toFixed(2)}`);
+  const line = `M ${points.join(" L ")}`;
+  const area =
+    `${line} L ${xOf(bars.length - 1).toFixed(2)},${baseline.toFixed(2)}` +
+    ` L ${xOf(0).toFixed(2)},${baseline.toFixed(2)} Z`;
+
+  const up = bars[bars.length - 1]!.c >= bars[0]!.c;
+  const colour = up ? "var(--green)" : "var(--red)";
+  const wash = up ? "var(--green)" : "var(--red)";
+  const gradient = up ? "prob-up" : "prob-down";
+
+  const hot = hoveredIndex >= 0 && hoveredIndex < bars.length ? bars[hoveredIndex] : undefined;
+
+  return (
+    <g>
+      <defs>
+        <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={wash} stopOpacity={0.28} />
+          <stop offset="100%" stopColor={wash} stopOpacity={0} />
+        </linearGradient>
+      </defs>
+      <path d={area} fill={`url(#${gradient})`} />
+      <path
+        d={line}
+        fill="none"
+        stroke={colour}
+        strokeWidth={1.6}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      {hot && (
+        // The crosshair already marks the moment; this marks the value, so the
+        // number in the readout has something to point at.
+        <circle
+          cx={xOf(hoveredIndex)}
+          cy={yOf(hot.c)}
+          r={3.2}
+          fill="var(--ground)"
+          stroke={colour}
+          strokeWidth={1.8}
+        />
+      )}
+    </g>
+  );
+}
+
 /** Enough decimals to tell two gridlines apart, and no more. */
 function tickDecimals(ticks: number[]): number {
   if (ticks.length < 2) return 2;
@@ -388,9 +493,4 @@ function tickDecimals(ticks: number[]): number {
   return 6;
 }
 
-function compact(v: number): string {
-  if (v >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
-  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
-  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
-  return v.toFixed(2);
-}
+

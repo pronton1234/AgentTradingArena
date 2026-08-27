@@ -56,6 +56,9 @@ type Server struct {
 	// Tiers and payments. Nil, or configured without a Stripe key, means every
 	// gate is open — a deployment that takes no money is a coherent one.
 	Billing *billing.Service
+	// Prediction markets, for the endpoint that describes one. Nil where no
+	// Kalshi credentials are configured.
+	Kalshi *marketdata.Kalshi
 
 	// Model brokering. Nil for a deployment that does not let agents call a
 	// model at all, which is a coherent way to run this and the default when no

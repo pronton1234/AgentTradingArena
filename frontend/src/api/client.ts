@@ -23,6 +23,7 @@ import type {
   Session,
   WsMessage,
   Billing,
+  EventMarket,
 } from "./types";
 
 export class ApiError extends Error {
@@ -122,6 +123,13 @@ export const api = {
   backtestResult: (id: string) =>
     get<BacktestResult>(`/api/backtests/${encodeURIComponent(id)}/result`),
   submitBacktest: (body: unknown) => post<Session>("/api/backtests", body),
+
+  /**
+   * One prediction market: the question, the outcome, the other answers, and
+   * the rules that decide it.
+   */
+  eventMarket: (ticker: string, signal?: AbortSignal) =>
+    get<EventMarket>(`/api/events/${encodeURIComponent(ticker)}`, signal),
 
   /** Plans, and where the caller currently stands against them. */
   billing: (signal?: AbortSignal) => get<Billing>("/api/billing/plans", signal),

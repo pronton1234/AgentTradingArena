@@ -258,6 +258,13 @@ type kalshiMarket struct {
 	IsProvisional bool   `json:"is_provisional"`
 	MarketType    string `json:"market_type"`
 	Result        string `json:"result"`
+
+	// Only present on the single-market endpoint, and only interesting there:
+	// the event this belongs to, when it opened, how it resolves.
+	EventTicker    string `json:"event_ticker"`
+	OpenTime       string `json:"open_time"`
+	OpenInterestFP string `json:"open_interest_fp"`
+	RulesPrimary   string `json:"rules_primary"`
 }
 
 // yesBid, yesAsk and lastPrice normalize to probability space [0, 1].

@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CandleChart, type TradeMarker } from "../components/CandleChart";
 import { ChartControls, contractAgeDays, describeAge } from "../components/ChartControls";
+import { EventMarketPanel } from "../components/EventMarketPanel";
 import { MarketSwitcher, type MarketTab } from "../components/MarketSwitcher";
 import { InstrumentSearch, useSearchHotkey } from "../components/InstrumentSearch";
 import { ReasoningFeed } from "../components/ReasoningFeed";
@@ -421,6 +422,45 @@ export function LiveArena() {
 
       <div className="terminal-body">
         <main style={{ flex: 1, minWidth: 0, overflow: "auto" }}>
+          {/* A prediction market gets its own frame. The terminal below is
+              built around an instrument with a price — ticker, candles, bar
+              width, run-an-agent — and a Kalshi contract is a question with
+              outcomes. Squeezing one into the other loses the question, the
+              other answers, and the rules that settle it. */}
+          {activeClass === "event" && symbol ? (
+            <EventMarketPanel
+              ticker={symbol}
+              candles={candles}
+              bars={bars}
+              loadingBars={loadingBars}
+              barsError={barsError}
+              interval={interval}
+              range={range}
+              onInterval={setInterval}
+              onRange={setRange}
+              onPick={(next, label) => {
+                // Register it as an event before switching, or the page cannot
+                // tell what it is and falls back to the stock terminal.
+                setWatchlist((prev) =>
+                  prev.some((w) => w.symbol === next)
+                    ? prev
+                    : [
+                        ...prev,
+                        {
+                          symbol: next,
+                          name: label,
+                          class: "event",
+                          venue: "KALSHI",
+                          chartable: true,
+                        },
+                      ],
+                );
+                setSymbol(next);
+                clearRun();
+              }}
+            />
+          ) : (
+          <>
           <Header
             tab={activeTab}
             live={livePrice}
@@ -467,6 +507,8 @@ export function LiveArena() {
             height={430}
             assetClass={candles?.class}
           />
+          </>
+          )}
 
           <Standings rows={leaderboard} />
         </main>

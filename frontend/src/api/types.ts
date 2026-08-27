@@ -529,3 +529,42 @@ export interface Billing {
 
 /** -1 means a limit that is not enforced. */
 export const UNMETERED = -1;
+
+/**
+ * One prediction market, described the way the venue selling it describes it.
+ *
+ * A stock is an instrument with a price. A prediction market is a question with
+ * outcomes, and the price is a probability attached to one of them — so the
+ * shape of this is a question, an outcome, and the other answers, not an OHLC
+ * bar with a ticker on it.
+ */
+export interface EventMarket {
+  ticker: string;
+  event_ticker: string;
+  event_title: string;
+  question: string;
+  outcome: string;
+  category?: string;
+  /** Probabilities in [0,1]. Yes and no sum to one. */
+  yes_bid: number;
+  yes_ask: number;
+  last: number;
+  volume: number;
+  volume_24h: number;
+  open_interest: number;
+  opens_at?: number;
+  closes_at?: number;
+  status?: string;
+  /** How it resolves, in the venue's words. */
+  rules?: string;
+  siblings?: EventOutcome[];
+}
+
+export interface EventOutcome {
+  ticker: string;
+  outcome: string;
+  last: number;
+  yes_bid: number;
+  yes_ask: number;
+  volume: number;
+}

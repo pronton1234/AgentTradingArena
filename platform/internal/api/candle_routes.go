@@ -19,6 +19,7 @@ import (
 func (s *Server) registerCandleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/candles/{symbol}", s.candles)
 	mux.HandleFunc("GET /api/search", s.searchInstruments)
+	mux.HandleFunc("GET /api/events/{ticker}", s.eventMarket)
 }
 
 // ranges the UI offers, and how far back each reaches.
@@ -125,4 +126,30 @@ func (s *Server) searchInstruments(w http.ResponseWriter, r *http.Request) {
 	// several characters a second.
 	w.Header().Set("Cache-Control", "public, max-age=60")
 	writeJSON(w, http.StatusOK, map[string]any{"matches": matches})
+}
+
+// eventMarket describes one prediction market and the question it answers.
+//
+// Separate from /api/candles because it answers a different question. A chart
+// endpoint returns a price series; this returns what the contract is about, the
+// other outcomes of the same event, and the rules that decide it — none of
+// which fits in a bar.
+func (s *Server) eventMarket(w http.ResponseWriter, r *http.Request) {
+	if s.Kalshi == nil {
+		writeError(w, http.StatusNotImplemented, "prediction markets are not configured here")
+		return
+	}
+	ticker := strings.ToUpper(strings.TrimSpace(r.PathValue("ticker")))
+	if ticker == "" {
+		writeError(w, http.StatusBadRequest, "which market?")
+		return
+	}
+
+	detail, err := s.Kalshi.EventDetail(r.Context(), ticker)
+	if err != nil {
+		s.Log.Info("event market lookup failed", "ticker", ticker, "err", err)
+		writeError(w, http.StatusNotFound, "no such prediction market")
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
 }
