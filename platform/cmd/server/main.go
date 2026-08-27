@@ -89,6 +89,7 @@ func run() error {
 		Workers:      cfg.MaxBacktestJobs,
 		AgentURL:     cfg.AgentServiceURL,
 		AgentTimeout: cfg.AgentTimeout,
+		SandboxURL:   cfg.SandboxURL,
 		Logger:       log,
 	})
 	queue.Start(ctx)

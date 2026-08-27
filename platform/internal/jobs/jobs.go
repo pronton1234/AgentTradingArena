@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +37,10 @@ type AgentSpec struct {
 	Config   json.RawMessage `json:"config,omitempty"`
 	// nil means "use the platform default, scaled to starting capital".
 	RiskLimits json.RawMessage `json:"risk_limits,omitempty"`
+	// Where this particular agent is served, when it is not the job's default.
+	// A backtest routinely mixes a built-in strategy with somebody's sandboxed
+	// Python, so the endpoint belongs to the agent rather than the job.
+	Endpoint string `json:"endpoint,omitempty"`
 }
 
 // EngineJob is the JSON the Rust engine consumes. Field names match
@@ -75,6 +80,14 @@ type RequestAgent struct {
 	Name     string          `json:"name"`
 	Strategy string          `json:"strategy"`
 	Config   json.RawMessage `json:"config,omitempty"`
+	// AgentID names an agent this platform already knows: somebody's authored
+	// Python, or a registered webhook. When set, the rest is resolved from
+	// storage and the code is sent to the sandbox with every decision.
+	//
+	// Without this a backtest could only run the four built-in strategies,
+	// which made the one thing this site is for — testing the agent you just
+	// built — impossible.
+	AgentID int64 `json:"agent_id,omitempty"`
 }
 
 // Resolver turns a symbol into a local data file, downloading it if needed.
@@ -91,6 +104,7 @@ type Queue struct {
 
 	agentURL     string
 	agentTimeout time.Duration
+	sandboxURL   string
 	workers      int
 
 	wg   sync.WaitGroup
@@ -102,7 +116,11 @@ type Options struct {
 	Workers      int
 	AgentURL     string
 	AgentTimeout time.Duration
-	Logger       *slog.Logger
+	// Where user-authored code runs. Empty means authored agents cannot be
+	// backtested here, which is better than running a stranger's Python in the
+	// same process as everything else.
+	SandboxURL string
+	Logger     *slog.Logger
 }
 
 func NewQueue(st store.Store, runner *engineproc.Runner, resolver Resolver, opts Options) *Queue {
@@ -118,6 +136,7 @@ func NewQueue(st store.Store, runner *engineproc.Runner, resolver Resolver, opts
 		resolver:     resolver,
 		log:          opts.Logger,
 		agentURL:     opts.AgentURL,
+		sandboxURL:   opts.SandboxURL,
 		agentTimeout: opts.AgentTimeout,
 		workers:      opts.Workers,
 		stop:         make(chan struct{}),
@@ -149,10 +168,23 @@ func (q *Queue) Submit(ctx context.Context, req Request) (*model.Session, error)
 	default:
 		return nil, fmt.Errorf("interval must be 1m, 1h or 1d; got %q", req.Interval)
 	}
+	// An agent is identified either by a strategy the platform ships, or by an
+	// id it already knows. Requiring a name and a strategy for both rejected
+	// every user-authored agent before the job was even built, which made
+	// backtesting your own agent impossible.
 	seen := map[string]bool{}
+	seenID := map[int64]bool{}
 	for _, a := range req.Agents {
-		if a.Name == "" || a.Strategy == "" {
-			return nil, fmt.Errorf("each agent needs a name and a strategy")
+		if a.AgentID == 0 && (a.Name == "" || a.Strategy == "") {
+			return nil, fmt.Errorf(
+				"each agent needs either an agent_id, or a name and a strategy")
+		}
+		if a.AgentID != 0 {
+			if seenID[a.AgentID] {
+				return nil, fmt.Errorf("agent %d appears twice", a.AgentID)
+			}
+			seenID[a.AgentID] = true
+			continue
 		}
 		if seen[a.Name] {
 			return nil, fmt.Errorf("duplicate agent name %q", a.Name)
@@ -318,14 +350,66 @@ func (q *Queue) buildJob(ctx context.Context, sess *model.Session, req Request) 
 	}
 
 	for i, a := range req.Agents {
-		job.Agents = append(job.Agents, AgentSpec{
-			AgentID:  uint32(i + 1),
-			Name:     a.Name,
-			Strategy: a.Strategy,
-			Config:   a.Config,
-		})
+		spec, err := q.agentSpec(ctx, uint32(i+1), a)
+		if err != nil {
+			return job, err
+		}
+		job.Agents = append(job.Agents, spec)
 	}
 	return job, nil
+}
+
+// agentSpec turns a requested agent into something the engine can call.
+//
+// A built-in strategy is served by the agent service, which is the engine's
+// default endpoint. Anything the user wrote is served by the sandbox, with the
+// code travelling in the config — the same arrangement duels use, and the
+// reason the engine takes a per-agent endpoint at all.
+func (q *Queue) agentSpec(ctx context.Context, id uint32, a RequestAgent) (AgentSpec, error) {
+	spec := AgentSpec{AgentID: id, Name: a.Name, Strategy: a.Strategy, Config: a.Config}
+	if a.AgentID == 0 {
+		if spec.Strategy == "" {
+			return spec, fmt.Errorf("agent %q needs either a strategy or an agent_id", a.Name)
+		}
+		return spec, nil
+	}
+
+	agent, err := q.store.GetAgent(ctx, a.AgentID)
+	if err != nil || agent == nil {
+		return spec, fmt.Errorf("no such agent: %d", a.AgentID)
+	}
+	spec.Name = agent.Name
+	spec.Strategy = agent.Strategy
+
+	switch agent.Kind {
+	case model.KindAuthored:
+		if q.sandboxURL == "" {
+			return spec, fmt.Errorf(
+				"%s is your own code, and this deployment has nowhere safe to run it", agent.Name)
+		}
+		version, err := q.store.CurrentAgentVersion(ctx, agent.ID)
+		if err != nil || version == nil || version.Code == "" {
+			return spec, fmt.Errorf("%s has no saved version to run", agent.Name)
+		}
+		spec.Endpoint = strings.TrimRight(q.sandboxURL, "/")
+		// The sandbox is stateless: the code arrives with every decision, so
+		// any host can serve it and a rollback takes effect on the next run.
+		spec.Config = mustJSON(map[string]any{
+			"code":    version.Code,
+			"version": version.Version,
+		})
+	case model.KindWebhook:
+		// Webhooks are signed by the platform, so they cannot be called by the
+		// engine directly. Duels route them through a proxy; backtests would
+		// need the same, and 250 signed round-trips to somebody's laptop is a
+		// different kind of slow. Refused clearly rather than half-working.
+		return spec, fmt.Errorf(
+			"%s is a self-hosted webhook — those compete in duels and the live arena, "+
+				"not in backtests", agent.Name)
+	default:
+		spec.Config = agent.Config
+	}
+	return spec, nil
 }
 
 func mustJSON(v any) json.RawMessage {

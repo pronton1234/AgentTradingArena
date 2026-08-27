@@ -188,11 +188,25 @@ fn run_backtest(config_path: &str, out: Option<PathBuf>, builtin: bool) -> Resul
             .unwrap_or_else(|| "momentum".into());
         Box::new(BuiltinAgent::new(&strategy))
     } else {
-        let agent = HttpAgent::new(&cfg.agent_url, Duration::from_millis(cfg.agent_timeout_ms));
-        agent
+        let timeout = Duration::from_millis(cfg.agent_timeout_ms);
+        let default = HttpAgent::new(&cfg.agent_url, timeout);
+        default
             .health(&cfg.agent_url)
             .context("agent service health check failed; start it or pass --builtin")?;
-        Box::new(agent)
+
+        // Route each agent to whatever serves it. A backtest routinely mixes a
+        // built-in strategy from the agent service with somebody's sandboxed
+        // Python, and without this the endpoint on an agent's spec was read
+        // from the JSON and then silently ignored — every agent went to the
+        // default service, which quietly ran a built-in strategy in place of
+        // the user's code and returned a plausible result for the wrong agent.
+        let mut router = arena_sim::agent::RoutingAgent::new(Box::new(default));
+        for spec in &cfg.agents {
+            if let Some(endpoint) = &spec.endpoint {
+                router = router.route(spec.agent_id, Box::new(HttpAgent::new(endpoint, timeout)));
+            }
+        }
+        Box::new(router)
     };
 
     // With more than one agent and a single built-in strategy the comparison
