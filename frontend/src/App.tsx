@@ -215,7 +215,6 @@ export function App() {
 
       {view.name === "home" && (
         <Landing
-          signedIn={me.signed_in}
           onWatchLive={() => setView({ name: "arena" })}
           onBacktest={() => setView({ name: "backtests" })}
           onBuildAgent={() => setView({ name: "build" })}

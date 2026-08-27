@@ -20,10 +20,9 @@ interface Props {
   onWatchLive: () => void;
   onBacktest: () => void;
   onBuildAgent: () => void;
-  signedIn: boolean;
 }
 
-export function Landing({ onWatchLive, onBacktest, onBuildAgent, signedIn }: Props) {
+export function Landing({ onWatchLive, onBacktest, onBuildAgent }: Props) {
   const reel = useReel();
 
   const ranked = useMemo(
@@ -63,7 +62,7 @@ export function Landing({ onWatchLive, onBacktest, onBuildAgent, signedIn }: Pro
                   letterSpacing: "0.04em",
                 }}
               >
-                {signedIn ? "Build an agent" : "Build an agent — free"}
+                Build an agent
               </button>
               <button
                 onClick={onWatchLive}
@@ -80,7 +79,7 @@ export function Landing({ onWatchLive, onBacktest, onBuildAgent, signedIn }: Pro
                 onClick={onBacktest}
                 style={{ padding: "12px 16px", color: "var(--ink-dim)", fontSize: 13 }}
               >
-                Run a backtest &rarr;
+                Run a backtest &mdash; free &rarr;
               </button>
             </div>
           </div>
