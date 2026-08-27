@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pronton1234/agent-trading-arena/platform/internal/agents"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/api"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/arena"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/auth"
@@ -241,6 +242,39 @@ func run() error {
 // A failure here is logged and the process keeps serving: backtests, the API
 // and the frontend are all still useful without a live session, and exiting
 // over an exchange that is briefly unreachable would be disproportionate.
+// agentWaitTimeout bounds how long the arena waits for the agent service.
+//
+// Generous: on a cold machine the first import of langgraph and pydantic can
+// take the better part of a minute, and giving up early costs a live session
+// that then needs a human to notice.
+const agentWaitTimeout = 3 * time.Minute
+
+func waitForAgents(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	client := agents.NewHosted(cfg.AgentServiceURL, cfg.AgentTimeout, log)
+	deadline := time.Now().Add(agentWaitTimeout)
+	var lastErr error
+
+	for attempt := 1; time.Now().Before(deadline); attempt++ {
+		if err := client.Health(ctx); err == nil {
+			if attempt > 1 {
+				log.Info("the agent service is ready", "attempts", attempt)
+			}
+			return nil
+		} else {
+			lastErr = err
+		}
+		if attempt == 1 {
+			log.Info("waiting for the agent service", "url", cfg.AgentServiceURL)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return fmt.Errorf("the agent service never became ready: %w", lastErr)
+}
+
 func startArena(
 	ctx context.Context,
 	cfg config.Config,
@@ -251,6 +285,18 @@ func startArena(
 	log *slog.Logger,
 ) {
 	crypto, equities := splitSymbols(cfg.ArenaSymbols, catalog)
+
+	// Wait for the agent service before trying to build a session.
+	//
+	// systemd's After= orders unit *starts*, not readiness, and the agent
+	// service spends several seconds importing langgraph before it listens. On
+	// a fresh machine the arena lost that race and stayed down until somebody
+	// noticed and restarted it — the site looked fine and simply never traded.
+	// The same wait covers the agent service being restarted underneath us.
+	if err := waitForAgents(ctx, cfg, log); err != nil {
+		log.Error("the live arena could not start", "err", err)
+		return
+	}
 
 	live, err := arena.Build(ctx, arena.SetupConfig{
 		SessionID:      fmt.Sprintf("live-%d", time.Now().Unix()),

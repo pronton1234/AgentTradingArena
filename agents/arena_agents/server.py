@@ -24,8 +24,23 @@ from .contract import DecisionRequest, DecisionResponse
 from .registry import available_strategies, decide, get_graph
 from .tools import TOOL_NAMES
 
+def log_level(default: str = "INFO") -> str:
+    """The configured log level, in the case Python's logging insists on.
+
+    Read in two places with two conventions: `logging` wants "INFO" and uvicorn
+    wants "info". Setting ARENA_LOG_LEVEL=info — the obvious thing to write —
+    therefore crashed this module on import, before anything had a chance to
+    log why. One function, so the two cannot disagree again.
+    """
+    value = (os.environ.get("ARENA_LOG_LEVEL") or default).strip().upper()
+    # An unrecognised level should not stop the service starting; a service
+    # that will not boot is a worse outcome than one that is chattier than
+    # asked.
+    return value if value in {"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"} else default
+
+
 logging.basicConfig(
-    level=os.environ.get("ARENA_LOG_LEVEL", "INFO"),
+    level=log_level(),
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
 log = logging.getLogger("arena.agents")
@@ -164,7 +179,7 @@ def main() -> None:
         app,
         host=os.environ.get("ARENA_AGENTS_HOST", "127.0.0.1"),
         port=int(os.environ.get("ARENA_AGENTS_PORT", "8100")),
-        log_level=os.environ.get("ARENA_LOG_LEVEL", "info").lower(),
+        log_level=log_level().lower(),
     )
 
 

@@ -184,7 +184,9 @@ def main() -> None:  # pragma: no cover - the entry point
         app,
         host=os.environ.get("ARENA_SANDBOX_HOST", "127.0.0.1"),
         port=int(os.environ.get("ARENA_SANDBOX_PORT", "8200")),
-        log_level=os.environ.get("ARENA_LOG_LEVEL", "info").lower(),
+        # Lowercase for uvicorn. See arena_agents.server.log_level for why
+        # this variable needs normalising rather than passing through.
+        log_level=(os.environ.get("ARENA_LOG_LEVEL") or "info").strip().lower(),
     )
 
 
