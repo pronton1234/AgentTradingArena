@@ -468,3 +468,15 @@ export interface CandleSet {
   truncated?: boolean;
   source: string;
 }
+
+/** One instrument the search box found. */
+export interface Match {
+  symbol: string;
+  name: string;
+  class: string;
+  venue: string;
+  /** Quote currency, exchange, or a contract's close date. */
+  detail?: string;
+  /** Prediction markets have no bar history to draw. */
+  chartable: boolean;
+}

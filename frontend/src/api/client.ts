@@ -11,6 +11,7 @@ import type {
   ReasoningEvent,
   CandleInterval,
   CandleSet,
+  Match,
   Duel,
   DuelFought,
   DuelReplay,
@@ -150,11 +151,20 @@ export const api = {
     interval: CandleInterval,
     range: string,
     signal?: AbortSignal,
+    assetClass?: string,
   ): Promise<CandleSet> {
+    // The class hint comes from the search result that was picked, so a symbol
+    // the platform has never followed still charts.
+    const hint = assetClass ? `&class=${encodeURIComponent(assetClass)}` : "";
     return get<CandleSet>(
-      `/api/candles/${encodeURIComponent(symbol)}?interval=${interval}&range=${range}`,
+      `/api/candles/${encodeURIComponent(symbol)}?interval=${interval}&range=${range}${hint}`,
       signal,
     );
+  },
+
+  /** Find something to trade, across crypto, stocks and prediction markets. */
+  searchInstruments(term: string, signal?: AbortSignal): Promise<{ matches: Match[] }> {
+    return get(`/api/search?q=${encodeURIComponent(term)}`, signal);
   },
 
   // --- duels and the ladder -------------------------------------------------

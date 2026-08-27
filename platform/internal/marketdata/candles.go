@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -189,6 +190,12 @@ func cacheFor(interval Interval) time.Duration {
 
 // Get returns bars for a symbol between two times.
 func (c *Candles) Get(ctx context.Context, symbol string, interval Interval, from, to time.Time) (CandleSet, error) {
+	return c.GetWithClass(ctx, symbol, "", interval, from, to)
+}
+
+// GetWithClass is Get with a hint about what kind of instrument this is, for
+// symbols the catalog has never seen.
+func (c *Candles) GetWithClass(ctx context.Context, symbol string, hint model.AssetClass, interval Interval, from, to time.Time) (CandleSet, error) {
 	if !interval.valid() {
 		return CandleSet{}, fmt.Errorf("%q is not an interval this serves", interval)
 	}
@@ -199,9 +206,13 @@ func (c *Candles) Get(ctx context.Context, symbol string, interval Interval, fro
 		return CandleSet{}, fmt.Errorf("the window starts after it ends")
 	}
 
+	// The catalog knows the instruments the arena is running. Search can find
+	// five hundred more, and a chart that only worked for the four the arena
+	// happened to pick would make the search pointless — so an unknown symbol
+	// is classified from the caller's hint or from its shape.
 	inst, known := c.Catalog.Get(symbol)
 	if !known {
-		return CandleSet{}, fmt.Errorf("%s is not a symbol this platform follows", symbol)
+		inst = model.Instrument{Symbol: symbol, Class: classOf(symbol, hint)}
 	}
 
 	// Clamp the request to what the provider will actually serve, and say so,
@@ -270,6 +281,30 @@ func (c *Candles) Get(ctx context.Context, symbol string, interval Interval, fro
 	}
 	c.mu.Unlock()
 	return set, nil
+}
+
+// classOf works out what kind of instrument a symbol is.
+//
+// The hint wins when the caller has one — it came from a search result, which
+// knew. Otherwise: a Coinbase pair is BASE-QUOTE against a known fiat or
+// stablecoin, a Kalshi ticker starts with KX, and anything else is treated as
+// a stock, which is the case where being wrong is cheapest (the provider
+// simply reports no such symbol).
+func classOf(symbol string, hint model.AssetClass) model.AssetClass {
+	if hint != "" {
+		return hint
+	}
+	upper := strings.ToUpper(symbol)
+	if strings.HasPrefix(upper, "KX") {
+		return model.ClassEvent
+	}
+	if i := strings.LastIndex(upper, "-"); i > 0 {
+		switch upper[i+1:] {
+		case "USD", "USDC", "USDT", "EUR", "GBP", "BTC", "ETH", "DAI":
+			return model.ClassCrypto
+		}
+	}
+	return model.ClassEquity
 }
 
 // trim drops anything outside the window and sorts oldest first.

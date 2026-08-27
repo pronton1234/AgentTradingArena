@@ -33,6 +33,8 @@ type Server struct {
 	Catalog *marketdata.Catalog
 	// Bars for the chart. Nil disables the candles endpoint.
 	Candles  *marketdata.Candles
+	// Finding something to trade, across every venue at once.
+	Search   *marketdata.Search
 	Log      *slog.Logger
 	AgentURL string
 	// Origins allowed to call the API from a browser.

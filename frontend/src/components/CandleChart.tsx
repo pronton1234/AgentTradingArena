@@ -138,6 +138,7 @@ export function CandleChart({
   };
 
   const hovered = cursor && cursor.index >= 0 ? bars[cursor.index] : undefined;
+  const hoveredIndex = cursor ? cursor.index : -1;
 
   // Markers are placed by timestamp, so a trade lands on the bar it happened
   // in rather than on whichever bar shares its index.
@@ -207,9 +208,11 @@ export function CandleChart({
           </g>
         ))}
 
-        {/* volume */}
+        {/* volume — the hovered bar brightens along with its candle, so the
+            crosshair reads as one thing rather than two */}
         {shown.map((b, i) => {
           const h = Math.max(1, (b.v / maxVolume) * volumeHeight);
+          const hot = hoveredIndex === clamped.start + i;
           return (
             <rect
               key={`v${b.ts}`}
@@ -218,6 +221,9 @@ export function CandleChart({
               width={bodyWidth}
               height={h}
               fill={b.c >= b.o ? "var(--volume-up)" : "var(--volume-down)"}
+              opacity={hoveredIndex < 0 || hot ? 1 : 0.55}
+              stroke={hot ? (b.c >= b.o ? "var(--green)" : "var(--red)") : "none"}
+              strokeWidth={hot ? 1 : 0}
             />
           );
         })}
@@ -229,9 +235,13 @@ export function CandleChart({
           const x = xOf(i);
           const top = yOf(Math.max(b.o, b.c));
           const bottom = yOf(Math.min(b.o, b.c));
+          const hot = hoveredIndex === clamped.start + i;
           return (
-            <g key={b.ts}>
-              <line x1={x} x2={x} y1={yOf(b.h)} y2={yOf(b.l)} stroke={colour} strokeWidth={1} />
+            <g key={b.ts} opacity={hoveredIndex < 0 || hot ? 1 : 0.55}>
+              <line
+                x1={x} x2={x} y1={yOf(b.h)} y2={yOf(b.l)}
+                stroke={colour} strokeWidth={hot ? 1.75 : 1}
+              />
               <rect
                 x={x - bodyWidth / 2}
                 y={top}
@@ -239,6 +249,8 @@ export function CandleChart({
                 // A doji has zero body height and would vanish entirely.
                 height={Math.max(1, bottom - top)}
                 fill={colour}
+                stroke={hot ? "var(--ink)" : "none"}
+                strokeWidth={hot ? 0.75 : 0}
               />
             </g>
           );

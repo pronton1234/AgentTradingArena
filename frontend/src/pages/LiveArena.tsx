@@ -20,16 +20,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CandleChart, type TradeMarker } from "../components/CandleChart";
 import { ChartControls } from "../components/ChartControls";
-import { Framing } from "../components/Framing";
 import { MarketSwitcher, type MarketTab } from "../components/MarketSwitcher";
+import { InstrumentSearch, useSearchHotkey } from "../components/InstrumentSearch";
 import { ReasoningFeed } from "../components/ReasoningFeed";
+import { RunPanel, type RunConfig } from "../components/RunPanel";
+import { TickerTape } from "../components/TickerTape";
 import { AgentXray } from "../components/AgentXray";
 import { ArenaSocket, api } from "../api/client";
 import { applyLivePrice, type Candle } from "../lib/candles";
 import { money, percent } from "../lib/format";
 import type {
-  ArenaSnapshot, CandleInterval, CandleSet, Fill,
-  LeaderboardRow, ReasoningEvent, Tick,
+  ArenaSnapshot, BacktestResult, CandleInterval, CandleSet, Fill,
+  LeaderboardRow, Match, ReasoningEvent, Tick,
 } from "../api/types";
 
 const MAX_REASONING = 120;
@@ -47,9 +49,11 @@ export function LiveArena() {
   const [fills, setFills] = useState<Fill[]>([]);
   const [quotes, setQuotes] = useState<Record<string, Tick>>({});
   const [connected, setConnected] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const [symbol, setSymbol] = useState<string | null>(null);
+  // Something is always on screen. A terminal that opens empty and waits to be
+  // told what to look at is a worse first impression than one that opens on
+  // the most-traded instrument there is.
+  const [symbol, setSymbol] = useState<string | null>("BTC-USD");
   const [interval, setInterval] = useState<CandleInterval>("5m");
   const [range, setRange] = useState("5d");
   const [candles, setCandles] = useState<CandleSet | null>(null);
@@ -58,6 +62,18 @@ export function LiveArena() {
 
   // Open on a wide screen, closed on a phone: the chart is what people come
   // for, and a feed that covers it is a feed in the way.
+  // What the user has added, beyond whatever the arena happens to follow.
+  const [watchlist, setWatchlist] = useState<Match[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  useSearchHotkey(() => setSearchOpen(true));
+
+  // A run the user asked for: agents, over a window, on this instrument. Null
+  // until they press the button — the page starts with nothing running, which
+  // is the point.
+  const [run, setRun] = useState<{ id: string; status: string } | null>(null);
+  const [runResult, setRunResult] = useState<BacktestResult | null>(null);
+  const [runError, setRunError] = useState<string | null>(null);
+
   const [reasoningOpen, setReasoningOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth > 900,
   );
@@ -77,8 +93,10 @@ export function LiveArena() {
         setReasoning(events);
         setFills(recent);
         if (snap.instruments?.length) setSymbol((s) => s ?? snap.instruments![0]!.symbol);
-      } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      } catch {
+        // No live session, or the arena is not enabled. The terminal works
+        // regardless — bars, search and runs need none of it.
+        if (!cancelled) setSnapshot(null);
       }
     })();
     return () => { cancelled = true; };
@@ -95,7 +113,8 @@ export function LiveArena() {
     setLoadingBars(true);
     setBarsError(null);
 
-    api.candles(symbol, interval, range, abort.signal)
+    const known = watchlist.find((w) => w.symbol === symbol);
+    api.candles(symbol, interval, range, abort.signal, known?.class)
       .then((set) => { if (!abort.signal.aborted) setCandles(set); })
       .catch((e) => {
         if (abort.signal.aborted) return;
@@ -105,7 +124,7 @@ export function LiveArena() {
       .finally(() => { if (!abort.signal.aborted) setLoadingBars(false); });
 
     return () => abort.abort();
-  }, [symbol, interval, range]);
+  }, [symbol, interval, range, watchlist]);
 
   // Keep the newest bars fresh while the page is open.
   useEffect(() => {
@@ -161,8 +180,15 @@ export function LiveArena() {
   // for ten minutes or a week.
   const [tabBars, setTabBars] = useState<Record<string, number[]>>({});
   const symbols = useMemo(
-    () => (snapshot?.instruments ?? []).map((i) => i.symbol).join(","),
-    [snapshot],
+    () => {
+      const all = [
+        ...(snapshot?.instruments ?? []).map((i) => i.symbol),
+        ...watchlist.map((w) => w.symbol),
+      ];
+      if (symbol && !all.includes(symbol)) all.push(symbol);
+      return all.join(",");
+    },
+    [snapshot, watchlist, symbol],
   );
 
   useEffect(() => {
@@ -182,8 +208,22 @@ export function LiveArena() {
   }, [symbols]);
 
   const tabs: MarketTab[] = useMemo(() => {
-    const instruments = snapshot?.instruments ?? [];
-    return instruments.map((inst) => {
+    const arena = (snapshot?.instruments ?? []).map((i) => ({
+      symbol: i.symbol, class: i.class, is_open: i.is_open, last: i.last,
+      history: i.history,
+    }));
+    // Anything searched for sits alongside whatever the arena follows, and
+    // never twice. The instrument currently on screen is always among them —
+    // with no arena running and nothing searched yet, it would otherwise be
+    // charted with no tab and no header, which reads as a broken page.
+    const wanted = [...watchlist.map((w) => ({ symbol: w.symbol, class: w.class }))];
+    if (symbol && !wanted.some((w) => w.symbol === symbol)) {
+      wanted.unshift({ symbol, class: symbol.includes("-") ? "crypto" : "equity" });
+    }
+    const extra = wanted
+      .filter((w) => !arena.some((a) => a.symbol === w.symbol))
+      .map((w) => ({ symbol: w.symbol, class: w.class, is_open: true, last: 0, history: [] }));
+    return [...arena, ...extra].map((inst) => {
       const tick = quotes[inst.symbol];
       const closes = tabBars[inst.symbol] ?? (inst.history ?? []).map((b) => b.close).slice(-40);
       const last = priceOf(tick) || inst.last || closes[closes.length - 1] || 0;
@@ -198,11 +238,89 @@ export function LiveArena() {
         open: inst.is_open,
       };
     });
-  }, [snapshot, quotes, tabBars]);
+  }, [snapshot, quotes, tabBars, watchlist, symbol]);
 
+
+  // --- running agents on demand -------------------------------------------
+
+  const runFills: Fill[] = useMemo(() => {
+    if (!runResult) return [];
+    return runResult.agents.flatMap((a) =>
+      a.fills.map((f) => ({ ...f, agent_id: a.agent_id })),
+    );
+  }, [runResult]);
+
+  const runReasoning: ReasoningEvent[] = useMemo(() => {
+    if (!runResult) return [];
+    return runResult.agents
+      .flatMap((a) => a.reasoning)
+      .sort((a, b) => b.ts - a.ts)
+      .slice(0, 400);
+  }, [runResult]);
+
+
+  const startRun = useCallback(async (config: RunConfig) => {
+    if (!symbol) return;
+    setRunError(null);
+    setRunResult(null);
+
+    // Move the chart to the window that is about to be traded. Leaving it on
+    // five-minute bars of this week while the agents trade a year of daily
+    // ones puts every marker outside the visible range — the run looks like it
+    // did nothing.
+    setInterval(config.interval === "1d" ? "1d" : "1h");
+    setRange(config.chartRange);
+    try {
+      const session = await api.submitBacktest({
+        symbols: [symbol],
+        interval: config.interval,
+        from: config.from,
+        to: config.to,
+        starting_cash: 100_000,
+        agents: config.strategies.map((strategy) => ({ name: strategy, strategy })),
+        // No model calls: a five-year daily run is over a thousand decisions
+        // per agent, and the deterministic core is what is being shown here.
+        llm_every_n: 0,
+      });
+      setRun({ id: session.id, status: session.status });
+    } catch (e) {
+      setRunError(e instanceof Error ? e.message : String(e));
+    }
+  }, [symbol]);
+
+  // Poll until it finishes. Runs are seconds, so polling beats a socket for
+  // something this short-lived.
+  useEffect(() => {
+    if (!run || run.status === "done" || run.status === "failed") return;
+    const timer = window.setInterval(async () => {
+      try {
+        const session = await api.backtest(run.id);
+        setRun({ id: session.id, status: session.status });
+        if (session.status === "done") {
+          setRunResult(await api.backtestResult(run.id));
+        } else if (session.status === "failed") {
+          setRunError(session.error || "the run failed");
+        }
+      } catch {
+        /* keep polling; a blip should not abandon a finished run */
+      }
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [run]);
+
+  const clearRun = useCallback(() => {
+    setRun(null);
+    setRunResult(null);
+    setRunError(null);
+  }, []);
+
+  // A run replaces what the chart and the feed show. Without one, the page
+  // shows the live arena; with one, it shows what those agents did over the
+  // window that was asked for.
   const markers: TradeMarker[] = useMemo(() => {
     if (!symbol) return [];
-    return fills
+    const source = runResult ? runFills : fills;
+    return source
       .filter((f) => f.symbol === symbol)
       .map((f) => {
         const id = f.agent_id ?? 0;
@@ -216,47 +334,102 @@ export function LiveArena() {
           detail: f,
         };
       });
-  }, [fills, symbol, leaderboard]);
+  }, [fills, runFills, runResult, symbol, leaderboard]);
 
   const openXray = useCallback((marker: TradeMarker) => {
     const fill = marker.detail as Fill;
     // The reasoning the agent published closest to the moment it traded.
-    const event = reasoning
+    const pool = runResult ? runReasoning : reasoning;
+    const event = pool
       .filter((e) => e.agent_id === (fill.agent_id ?? 0) && e.ts <= fill.ts + 1e9)
       .sort((a, b) => Math.abs(a.ts - fill.ts) - Math.abs(b.ts - fill.ts))[0];
     setXray({ fill, event });
-  }, [reasoning]);
+  }, [reasoning, runReasoning, runResult]);
 
-  if (error) {
-    return <Centred>Could not reach the arena: {error}</Centred>;
-  }
-  if (!snapshot) {
-    return <Centred>Connecting…</Centred>;
-  }
-  if (!snapshot.session_id) {
-    return (
-      <Notice
-        title="No live session is running"
-        body="The arena runs continuously when it is enabled. Backtests, duels and the ladder all work without it."
-      />
-    );
-  }
 
   const activeTab = tabs.find((t) => t.symbol === symbol);
+  const activeClass =
+    watchlist.find((w) => w.symbol === symbol)?.class ??
+    snapshot?.instruments?.find((i) => i.symbol === symbol)?.class ??
+    "crypto";
+
+  // Adding from the tape: the tape only carries majors, so their class can be
+  // inferred rather than searched for.
+  const addSymbol = (sym: string) => {
+    setWatchlist((prev) =>
+      prev.some((w) => w.symbol === sym)
+        ? prev
+        : [...prev, {
+            symbol: sym,
+            name: sym,
+            class: sym.includes("-") ? "crypto" : "equity",
+            venue: sym.includes("-") ? "COINBASE" : "",
+            chartable: true,
+          }],
+    );
+    setSymbol(sym);
+    clearRun();
+  };
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      <Framing
-        agentCount={leaderboard.length || 3}
-        venues={venuesOf(snapshot)}
-        live={connected}
-      />
+      <TickerTape onPick={addSymbol} />
 
-      <MarketSwitcher tabs={tabs} active={symbol ?? ""} onSelect={setSymbol} />
+      <div style={{ display: "flex", alignItems: "stretch", borderBottom: "1px solid var(--rule)" }}>
+        <button
+          onClick={() => setSearchOpen(true)}
+          title="Search every market  (⌘K)"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 7,
+            padding: "0 14px",
+            flexShrink: 0,
+            color: "var(--ink-dim)",
+            fontSize: 12,
+            borderRight: "1px solid var(--rule)",
+          }}
+        >
+          <span style={{ fontSize: 13 }}>⌕</span>
+          <span>Search</span>
+          <kbd
+            style={{
+              fontFamily: "var(--mono)",
+              fontSize: 9.5,
+              color: "var(--ink-faint)",
+              border: "1px solid var(--rule)",
+              borderRadius: 3,
+              padding: "1px 4px",
+            }}
+          >
+            ⌘K
+          </kbd>
+        </button>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <MarketSwitcher tabs={tabs} active={symbol ?? ""} onSelect={setSymbol} />
+        </div>
+      </div>
 
       <div className="terminal-body">
         <main style={{ flex: 1, minWidth: 0, overflow: "auto" }}>
-          <Header tab={activeTab} live={livePrice} source={candles?.source} />
+          <Header
+            tab={activeTab}
+            live={livePrice}
+            source={candles?.source}
+            fallbackPrice={bars.length > 0 ? bars[bars.length - 1]!.c : 0}
+          />
+
+          <RunPanel
+            symbol={symbol ?? ""}
+            chartable={activeClass !== "event"}
+            running={!!run && run.status !== "done" && run.status !== "failed"}
+            hasResult={!!runResult}
+            onRun={startRun}
+            onClear={clearRun}
+          />
+
+          {runError && <Note tone="bad">{runError}</Note>}
+          {runResult && <RunSummary result={runResult} />}
 
           <ChartControls
             interval={interval}
@@ -288,21 +461,41 @@ export function LiveArena() {
         <ReasoningPanel
           open={reasoningOpen}
           onToggle={() => setReasoningOpen((v) => !v)}
-          events={reasoning}
-          live={connected}
+          events={runResult ? runReasoning : reasoning}
+          live={connected && !runResult}
+          replaying={!!runResult}
         />
       </div>
 
       {xray && <AgentXray fill={xray.fill} event={xray.event} onClose={() => setXray(null)} />}
+      <InstrumentSearch
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onPick={(match) => {
+          setWatchlist((prev) =>
+            prev.some((w) => w.symbol === match.symbol) ? prev : [...prev, match],
+          );
+          setSymbol(match.symbol);
+          clearRun();
+        }}
+      />
     </div>
   );
 }
 
 // --- pieces ----------------------------------------------------------------
 
-function Header({ tab, live, source }: { tab?: MarketTab; live: number; source?: string }) {
+function Header({
+  tab, live, source, fallbackPrice,
+}: {
+  tab?: MarketTab;
+  live: number;
+  source?: string;
+  /** The last close, for an instrument with no live quote. */
+  fallbackPrice: number;
+}) {
   if (!tab) return null;
-  const price = live || tab.last;
+  const price = live || tab.last || fallbackPrice;
   const up = tab.change >= 0;
   return (
     <div
@@ -380,12 +573,14 @@ function Standings({ rows }: { rows: LeaderboardRow[] }) {
 
 /** The reasoning feed, collapsible so the chart can have the room. */
 function ReasoningPanel({
-  open, onToggle, events, live,
+  open, onToggle, events, live, replaying,
 }: {
   open: boolean;
   onToggle: () => void;
   events: ReasoningEvent[];
   live: boolean;
+  /** True when showing a finished run rather than the live arena. */
+  replaying?: boolean;
 }) {
   return (
     <aside className="terminal-panel" style={{ width: open ? 356 : 40 }}>
@@ -409,9 +604,12 @@ function ReasoningPanel({
             <span style={{ flex: 1 }} />
             <span
               className="label"
-              style={{ color: live ? "var(--green)" : "var(--ink-faint)", fontSize: 9.5 }}
+              style={{
+                color: replaying ? "var(--amber)" : live ? "var(--green)" : "var(--ink-faint)",
+                fontSize: 9.5,
+              }}
             >
-              {live ? "live" : "offline"}
+              {replaying ? "your run" : live ? "live" : "offline"}
             </span>
           </>
         )}
@@ -419,7 +617,15 @@ function ReasoningPanel({
 
       {open ? (
         <div style={{ flex: 1, overflow: "auto", padding: "0 12px" }}>
-          <ReasoningFeed events={events} />
+          {events.length === 0 ? (
+            <div style={{ padding: "20px 2px", color: "var(--ink-faint)", fontSize: 12.5, lineHeight: 1.65 }}>
+              Nothing here yet. Pick a market, choose who trades it and press{" "}
+              <strong style={{ color: "var(--ink-dim)" }}>Run</strong> — every decision they make,
+              and why, shows up here.
+            </div>
+          ) : (
+            <ReasoningFeed events={events} />
+          )}
         </div>
       ) : (
         <div
@@ -442,6 +648,46 @@ function ReasoningPanel({
   );
 }
 
+/** How the agents did over the window that was run. */
+function RunSummary({ result }: { result: BacktestResult }) {
+  const baseline = result.baseline?.metrics?.total_return ?? 0;
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 14,
+        padding: "8px 14px",
+        borderBottom: "1px solid var(--rule-soft)",
+        flexWrap: "wrap",
+        fontSize: 12,
+      }}
+    >
+      <span className="label" style={{ color: "var(--ink-faint)", fontSize: 9.5 }}>
+        {result.bars} bars
+      </span>
+      {result.agents.map((a) => {
+        const up = a.metrics.total_return >= 0;
+        return (
+          <span key={a.agent_id} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={{ color: agentColour(a.agent_id) }}>{a.agent_name}</span>
+            <span className="num" style={{ color: up ? "var(--green)" : "var(--red)" }}>
+              {percent(a.metrics.total_return, 1, true)}
+            </span>
+            <span className="num" style={{ color: "var(--ink-faint)", fontSize: 11 }}>
+              {a.fills.length} trades
+            </span>
+          </span>
+        );
+      })}
+      <span style={{ flex: 1 }} />
+      <span style={{ color: "var(--ink-faint)" }}>
+        buy and hold {percent(baseline, 1, true)}
+      </span>
+    </div>
+  );
+}
+
 function Note({ children, tone }: { children: React.ReactNode; tone?: "bad" }) {
   return (
     <div
@@ -459,13 +705,6 @@ function Note({ children, tone }: { children: React.ReactNode; tone?: "bad" }) {
   );
 }
 
-function Centred({ children }: { children: React.ReactNode }) {
-  return (
-    <div style={{ flex: 1, display: "grid", placeItems: "center", color: "var(--ink-faint)", fontSize: 13 }}>
-      {children}
-    </div>
-  );
-}
 
 // --- helpers ---------------------------------------------------------------
 
@@ -476,11 +715,6 @@ function priceOf(tick?: Tick): number {
   return mid > 0 ? mid : 0;
 }
 
-function venuesOf(snapshot: ArenaSnapshot): string[] {
-  const seen = new Set<string>();
-  for (const inst of snapshot.instruments ?? []) if (inst.venue) seen.add(inst.venue);
-  return [...seen];
-}
 
 function shallowestReach(set: CandleSet): string {
   const reach = set.available.find((a) => a.interval === set.interval);

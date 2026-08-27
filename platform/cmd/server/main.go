@@ -167,11 +167,28 @@ func run() error {
 		log.Info("duels disabled (no engine binary)")
 	}
 
+	// Market data for the chart and the search box.
+	//
+	// Kalshi is built here as well as in the arena: search must work whether
+	// or not a live session is running, and the two clients are stateless
+	// enough that sharing one across a session boundary would be the more
+	// surprising choice.
+	candles := marketdata.NewCandles(catalog)
+	var kalshiFeed *marketdata.Kalshi
+	if cfg.KalshiAPIKeyID != "" && cfg.KalshiPrivateKey != "" {
+		if key, err := marketdata.LoadPrivateKey(cfg.KalshiPrivateKey); err != nil {
+			log.Warn("prediction markets will not appear in search", "err", err)
+		} else {
+			kalshiFeed = marketdata.NewKalshi(cfg.KalshiBaseURL, cfg.KalshiAPIKeyID, key, log)
+		}
+	}
+
 	srv := &api.Server{
 		Store:        st,
 		Queue:        queue,
 		Catalog:      catalog,
-		Candles:      marketdata.NewCandles(catalog),
+		Candles:      candles,
+		Search:       marketdata.NewSearch(candles, kalshiFeed),
 		Log:          log,
 		AgentURL:     cfg.AgentServiceURL,
 		CORSOrigins:  cfg.CORSOrigins,

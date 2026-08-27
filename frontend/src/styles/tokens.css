@@ -235,3 +235,10 @@ button {
     display: none !important;
   }
 }
+
+/* The ticker tape. Two copies scroll side by side and the loop resets at the
+   halfway point, so it wraps without the snap a single list would show. */
+@keyframes tape {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}

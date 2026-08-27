@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pronton1234/agent-trading-arena/platform/internal/marketdata"
+	"github.com/pronton1234/agent-trading-arena/platform/internal/model"
 )
 
 // Bars for the chart.
@@ -17,6 +18,7 @@ import (
 
 func (s *Server) registerCandleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/candles/{symbol}", s.candles)
+	mux.HandleFunc("GET /api/search", s.searchInstruments)
 }
 
 // ranges the UI offers, and how far back each reaches.
@@ -70,7 +72,10 @@ func (s *Server) candles(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := contextWithTimeout(r, 45*time.Second)
 	defer cancel()
 
-	set, err := s.Candles.Get(ctx, symbol, interval, from, to)
+	// The class hint comes from the search result the user picked, so a symbol
+	// the catalog has never seen still charts correctly.
+	hint := model.AssetClass(strings.ToLower(r.URL.Query().Get("class")))
+	set, err := s.Candles.GetWithClass(ctx, symbol, hint, interval, from, to)
 	if err != nil {
 		// A symbol we do not follow, or a resolution that does not exist for
 		// it, is the caller asking for something impossible rather than a
@@ -84,4 +89,35 @@ func (s *Server) candles(w http.ResponseWriter, r *http.Request) {
 	// last bar anyway.
 	w.Header().Set("Cache-Control", "public, max-age=20")
 	writeJSON(w, http.StatusOK, set)
+}
+
+// searchInstruments finds something to trade, across every venue at once.
+//
+// One query, three sources. Somebody typing "tesla" or "doge" or "election"
+// should not have to pick a market first.
+func (s *Server) searchInstruments(w http.ResponseWriter, r *http.Request) {
+	if s.Search == nil {
+		writeError(w, http.StatusNotImplemented, "search is not configured here")
+		return
+	}
+	term := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(term) < 1 {
+		writeJSON(w, http.StatusOK, map[string]any{"matches": []any{}})
+		return
+	}
+	if len(term) > 64 {
+		term = term[:64]
+	}
+
+	ctx, cancel := contextWithTimeout(r, 20*time.Second)
+	defer cancel()
+
+	matches := s.Search.Query(ctx, term, intQuery(r, "limit", 24))
+	if matches == nil {
+		matches = []marketdata.Match{}
+	}
+	// Short: new listings appear rarely, and a person refining a query types
+	// several characters a second.
+	w.Header().Set("Cache-Control", "public, max-age=60")
+	writeJSON(w, http.StatusOK, map[string]any{"matches": matches})
 }

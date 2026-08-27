@@ -500,3 +500,80 @@ func truncate(s string, n int) string {
 	}
 	return s[:n] + "…"
 }
+
+// SearchOpen finds open contracts whose title or ticker mentions a term.
+//
+// Kalshi has no search endpoint, so this filters the open events it already
+// walks for discovery. That is a real constraint rather than a shortcut: the
+// events listing is the only view that carries live two-sided quotes, and a
+// contract without a quote is one nobody can trade.
+//
+// Returns Match values so the caller does not need to know anything about
+// Kalshi's shape.
+func (k *Kalshi) SearchOpen(ctx context.Context, term string) []Match {
+	term = strings.ToLower(strings.TrimSpace(term))
+	if term == "" || k == nil {
+		return nil
+	}
+
+	var out []Match
+	cursor := ""
+	// Two pages. A person searching wants the obvious answer quickly, and
+	// walking Kalshi's whole open book on every keystroke would be slow enough
+	// to feel broken.
+	for page := 0; page < 2 && len(out) < 20; page++ {
+		query := "limit=200&status=open&with_nested_markets=true"
+		if cursor != "" {
+			query += "&cursor=" + cursor
+		}
+		var resp kalshiEventsResponse
+		if err := k.get(ctx, "/events", query, &resp); err != nil {
+			return out
+		}
+		for _, event := range resp.Events {
+			for _, m := range event.Markets {
+				if m.IsProvisional || strings.HasPrefix(m.Ticker, "KXMVE") {
+					continue
+				}
+				title := m.Title
+				if title == "" {
+					title = event.Title
+				}
+				haystack := strings.ToLower(m.Ticker + " " + title + " " + m.Subtitle + " " + event.Title)
+				if !strings.Contains(haystack, term) {
+					continue
+				}
+				label := title
+				if m.YesSubmit != "" {
+					label = title + " — " + m.YesSubmit
+				}
+				out = append(out, Match{
+					Symbol: m.Ticker,
+					Name:   label,
+					Detail: closesOn(m.CloseTime),
+				})
+				if len(out) >= 20 {
+					return out
+				}
+			}
+		}
+		cursor = resp.Cursor
+		if cursor == "" || len(resp.Events) == 0 {
+			break
+		}
+	}
+	return out
+}
+
+// closesOn renders a contract's close date, which is the thing that makes one
+// prediction market different from another with the same title.
+func closesOn(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return ""
+	}
+	return "closes " + t.Format("2 Jan 2006")
+}
