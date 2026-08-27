@@ -484,3 +484,61 @@ func TestEachMarketUsesItsOwnInstrument(t *testing.T) {
 		t.Error("both markets read the same data file")
 	}
 }
+
+func TestAWebhookAgentIsRoutedThroughTheSigningProxy(t *testing.T) {
+	// Straight at its own URL, the engine would post to {url}/decide with no
+	// signature — which a correctly written webhook refuses, so the agent
+	// would forfeit for doing exactly the right thing.
+	st := newFakeStore()
+	twoAgents(st)
+	st.agents[2] = &model.Agent{
+		ID: 2, Name: "self-hosted", Kind: model.KindWebhook, Strategy: "custom",
+		WebhookURL: "https://someone.example.com/agent", Status: model.StatusActive,
+	}
+	s := service(t, st, stubEngine(t, "draw", 0))
+	s.SelfURL = "http://127.0.0.1:8080"
+
+	job, err := s.buildJob(context.Background(),
+		&model.Duel{ID: "d", Seed: 1}, st.agents[1], st.agents[2], elo.Crypto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Opponent.Endpoint != "http://127.0.0.1:8080/internal/webhook/2" {
+		t.Fatalf("endpoint = %q; the engine would call the webhook unsigned", job.Opponent.Endpoint)
+	}
+	if strings.Contains(job.Opponent.Endpoint, "someone.example.com") {
+		t.Fatal("the agent's own URL was handed to the engine")
+	}
+}
+
+func TestAWebhookAgentCannotDuelWithoutAReachablePlatform(t *testing.T) {
+	// Better to refuse than to send requests the agent is right to reject.
+	st := newFakeStore()
+	twoAgents(st)
+	st.agents[2] = &model.Agent{
+		ID: 2, Name: "self-hosted", Kind: model.KindWebhook,
+		WebhookURL: "https://someone.example.com/agent", Status: model.StatusActive,
+	}
+	s := service(t, st, stubEngine(t, "draw", 0))
+	s.SelfURL = ""
+
+	if _, err := s.Fight(context.Background(), Request{
+		ChallengerID: 1, OpponentID: 2, Market: elo.Crypto,
+	}); err == nil {
+		t.Fatal("a webhook duel was attempted with no way to reach the platform")
+	}
+}
+
+func TestAWebhookAgentWithNoURLIsRefused(t *testing.T) {
+	st := newFakeStore()
+	twoAgents(st)
+	st.agents[2] = &model.Agent{ID: 2, Name: "empty", Kind: model.KindWebhook,
+		Status: model.StatusActive}
+	s := service(t, st, stubEngine(t, "draw", 0))
+
+	if _, err := s.Fight(context.Background(), Request{
+		ChallengerID: 1, OpponentID: 2, Market: elo.Crypto,
+	}); err == nil {
+		t.Fatal("a webhook agent with no URL accepted a duel")
+	}
+}

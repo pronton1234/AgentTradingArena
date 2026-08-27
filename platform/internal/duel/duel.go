@@ -75,6 +75,10 @@ type Service struct {
 	DataDir string
 	// The Python agent service, for built-in strategies.
 	AgentURL string
+	// Where the engine can reach this platform, for the webhook signing proxy.
+	// Empty means webhook agents cannot duel, which is better than sending
+	// them unsigned requests they are right to refuse.
+	SelfURL string
 	// The sandbox, for authored agents. Empty means authored agents cannot
 	// duel, which is the right behaviour for a deployment with nowhere safe to
 	// run them.
@@ -349,12 +353,23 @@ func (s *Service) buildJob(
 func (s *Service) spec(ctx context.Context, a *model.Agent) (agentSpec, error) {
 	spec := agentSpec{AgentID: a.ID, Name: a.Name, Strategy: a.Strategy}
 
-	if a.Kind != model.KindAuthored {
-		// A built-in strategy or a webhook: the engine's default endpoint
-		// serves it.
-		if a.Kind == model.KindWebhook && a.WebhookURL != "" {
-			spec.Endpoint = a.WebhookURL
+	if a.Kind == model.KindWebhook {
+		// Not the agent's own URL. The engine posts to {endpoint}/decide with
+		// no signature, and a correctly written webhook refuses that — so it
+		// goes through the platform, which holds the secret and signs.
+		if a.WebhookURL == "" {
+			return spec, fmt.Errorf("%w: %s has no webhook URL", ErrNotRunnable, a.Name)
 		}
+		if s.SelfURL == "" {
+			return spec, fmt.Errorf("%w: this deployment cannot reach webhook agents", ErrNotRunnable)
+		}
+		spec.Endpoint = fmt.Sprintf("%s/internal/webhook/%d",
+			strings.TrimRight(s.SelfURL, "/"), a.ID)
+		return spec, nil
+	}
+
+	if a.Kind != model.KindAuthored {
+		// A built-in strategy: the engine's default endpoint serves it.
 		return spec, nil
 	}
 

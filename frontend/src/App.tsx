@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { SignIn } from "./components/SignIn";
 import { Backtests } from "./pages/Backtests";
+import { Docs } from "./pages/Docs";
 import { Ladder } from "./pages/Ladder";
 import { BacktestResult } from "./pages/BacktestResult";
 import { Landing } from "./pages/Landing";
@@ -25,6 +26,7 @@ type View =
   | { name: "arena" }
   | { name: "build" }
   | { name: "ladder" }
+  | { name: "docs" }
   | { name: "duel"; id: string }
   | { name: "backtests" }
   | { name: "result"; id: string };
@@ -37,7 +39,7 @@ interface Me {
 /**
  * Routing is a state variable kept in sync with the hash.
  *
- * Seven views and no need for nested routes or loaders, so a router would be
+ * Eight views and no need for nested routes or loaders, so a router would be
  * more configuration than navigation. The hash keeps deep links and reloads
  * working, which is the one thing you actually miss without one.
  */
@@ -126,6 +128,9 @@ export function App() {
             >
               Ladder
             </NavButton>
+            <NavButton active={view.name === "docs"} onClick={() => setView({ name: "docs" })}>
+              Docs
+            </NavButton>
             <NavButton
               active={view.name === "backtests" || view.name === "result"}
               onClick={() => setView({ name: "backtests" })}
@@ -191,6 +196,7 @@ export function App() {
         />
       )}
       {view.name === "arena" && <LiveArena />}
+      {view.name === "docs" && <Docs onBuildAgent={() => setView({ name: "build" })} />}
       {view.name === "ladder" && (
         <Ladder
           signedIn={me.signed_in}
@@ -286,6 +292,7 @@ function parseHash(hash: string): View {
   if (clean === "backtests") return { name: "backtests" };
   if (clean === "build") return { name: "build" };
   if (clean === "ladder") return { name: "ladder" };
+  if (clean === "docs") return { name: "docs" };
   if (clean.startsWith("duels/")) {
     const id = clean.slice("duels/".length);
     if (id) return { name: "duel", id };
@@ -304,6 +311,8 @@ function toHash(view: View): string {
       return "#/build";
     case "ladder":
       return "#/ladder";
+    case "docs":
+      return "#/docs";
     case "duel":
       return `#/duels/${view.id}`;
     case "backtests":

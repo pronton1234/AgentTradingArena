@@ -59,6 +59,25 @@ type Reasoning struct {
 	Model       string          `json:"model"`
 }
 
+// Sign produces the value of the X-Arena-Signature header.
+//
+// HMAC-SHA256 over the timestamp, a literal ".", and the request body exactly
+// as it goes on the wire. Exported and named because agent authors have to
+// reproduce it in whatever language they host in, and a scheme described in
+// prose drifts from the code that implements it — schemas/fixtures/webhook_signature.json
+// pins this one, and the Python and TypeScript starters are checked against it.
+//
+// The body is signed as raw bytes rather than as a parsed object: a receiver
+// that re-serialises the JSON before checking will reorder keys or change
+// spacing, and no signature will ever match.
+func Sign(secret, timestamp string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(timestamp))
+	mac.Write([]byte{'.'})
+	mac.Write(body)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 // Client asks an agent for a decision.
 type Client interface {
 	Decide(ctx context.Context, request any) Decision
@@ -267,12 +286,8 @@ func (w *Webhook) Decide(ctx context.Context, request any) Decision {
 	// Sign timestamp + body so a receiver can reject both forged requests and
 	// replayed ones.
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(w.Secret))
-	mac.Write([]byte(timestamp))
-	mac.Write([]byte{'.'})
-	mac.Write(body)
 	req.Header.Set("X-Arena-Timestamp", timestamp)
-	req.Header.Set("X-Arena-Signature", hex.EncodeToString(mac.Sum(nil)))
+	req.Header.Set("X-Arena-Signature", Sign(w.Secret, timestamp, body))
 
 	resp, err := w.client.Do(req)
 	if err != nil {

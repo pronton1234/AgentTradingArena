@@ -153,6 +153,7 @@ func run() error {
 		duels.DataDir = cfg.DataDir
 		duels.AgentURL = cfg.AgentServiceURL
 		duels.SandboxURL = cfg.SandboxURL
+		duels.SelfURL = cfg.SelfURL
 		log.Info("duels enabled", "sandbox", cfg.SandboxURL != "")
 	} else {
 		log.Info("duels disabled (no engine binary)")
@@ -171,6 +172,7 @@ func run() error {
 		Broker:       broker,
 		SecretBox:    secretBox,
 		SandboxToken: cfg.SandboxToken,
+		RepoRoot:     cfg.RepoRoot,
 		Duels:        duels,
 		// 120 authenticated requests a minute per key: enough for an owner to
 		// poll their agent's standing, far short of monopolising the service.

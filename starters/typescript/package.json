@@ -1,0 +1,10 @@
+{
+  "name": "arena-webhook-starter",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A trading agent for the Agent Trading Arena, hosted by you.",
+  "scripts": {
+    "start": "node --experimental-strip-types server.ts"
+  }
+}

@@ -62,6 +62,11 @@ type Server struct {
 	// Per-key request limiter for authenticated routes.
 	Limiter *RateLimiter
 
+	// Where the repository is, so the contract fixtures can be served. The
+	// docs page and the "test my webhook" button both read the same files
+	// every language validates against, rather than a copy that could drift.
+	RepoRoot string
+
 	Version string
 	Started time.Time
 }
@@ -83,6 +88,8 @@ func (s *Server) Routes() http.Handler {
 	s.registerAuthoringRoutes(mux)
 	s.registerLLMRoutes(mux)
 	s.registerDuelRoutes(mux)
+	s.registerWebhookTestRoutes(mux)
+	s.registerWebhookProxyRoutes(mux)
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/instruments", s.listInstruments)

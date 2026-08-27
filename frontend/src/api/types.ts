@@ -413,3 +413,27 @@ export interface DuelFought {
   duel: Duel;
   rating_updates: RatingUpdate[];
 }
+
+// --- the webhook contract --------------------------------------------------
+
+/** What "test my webhook" found. */
+export interface WebhookTestResult {
+  ok: boolean;
+  sent: {
+    url: string;
+    timestamp: string;
+    signature: string;
+    body_bytes: number;
+  };
+  status_code?: number;
+  latency_ms: number;
+  decision?: {
+    actions: Array<Record<string, unknown>>;
+    reasoning: { thesis: string; explanation?: string };
+  };
+  raw?: string;
+  /** What went wrong, in the arena's own words. */
+  problem?: string;
+  /** What to do about it, in a sentence. */
+  hint?: string;
+}

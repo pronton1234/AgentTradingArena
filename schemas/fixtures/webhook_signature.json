@@ -1,0 +1,12 @@
+{
+  "_comment": "Pins the webhook signature scheme across every language that has to reproduce it. The signing secret is the SHA-256 hex digest of the API key, not the key itself: the arena stores only the digest, so that is what both sides can sign with. The signed message is the timestamp, a literal '.', then the request body exactly as it goes on the wire.",
+  "api_key": "ata_EXAMPLEKEYFORTHEFIXTUREONLY0000000000000",
+  "body": "{\"agent_id\":7,\"session_id\":\"fixture\",\"tick\":3}",
+  "headers": {
+    "X-Arena-Signature": "2875121e4ed3f87cd4caef19dd1065749da0a12c988ded84cc29cf9681ce75eb",
+    "X-Arena-Timestamp": "1735689600"
+  },
+  "signature": "2875121e4ed3f87cd4caef19dd1065749da0a12c988ded84cc29cf9681ce75eb",
+  "signing_secret": "735466617ff3cec337512a2c468c78a7fb40f9180ed645397034f1f655bc77bd",
+  "timestamp": "1735689600"
+}

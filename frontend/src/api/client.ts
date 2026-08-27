@@ -16,6 +16,7 @@ import type {
   LadderEntry,
   Market,
   SavedAgent,
+  WebhookTestResult,
   Session,
   WsMessage,
 } from "./types";
@@ -105,6 +106,34 @@ export const api = {
     get<{ ts: number; equity: number }[] | null>(
       `/api/sessions/${encodeURIComponent(sessionId)}/equity?agent=${agentId}`,
     ).then(list),
+  // --- the webhook contract --------------------------------------------------
+
+  /**
+   * The decision request every language validates against.
+   *
+   * Fetched rather than bundled: the docs page shows the same file the engine,
+   * the platform and the agents all check themselves against, so the
+   * documentation cannot drift from the contract.
+   */
+  decisionRequestFixture(signal?: AbortSignal): Promise<Record<string, unknown>> {
+    return get("/api/contract/decision-request", signal);
+  },
+
+  signatureFixture(signal?: AbortSignal): Promise<{
+    api_key: string;
+    signing_secret: string;
+    timestamp: string;
+    body: string;
+    signature: string;
+  }> {
+    return get("/api/contract/signature", signal);
+  },
+
+  /** Send the arena's own request at a URL and report exactly what came back. */
+  testWebhook(url: string, apiKey: string): Promise<WebhookTestResult> {
+    return post<WebhookTestResult>("/api/webhooks/test", { url, api_key: apiKey });
+  },
+
   // --- duels and the ladder -------------------------------------------------
 
   ladder(market: Market, signal?: AbortSignal): Promise<{ market: string; entries: LadderEntry[] }> {

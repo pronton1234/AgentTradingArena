@@ -32,6 +32,13 @@ type Config struct {
 	// origin for the page, the API and the socket.
 	FrontendDir string
 
+	// The repository root, for serving the shared contract fixtures.
+	RepoRoot string
+
+	// Where the engine subprocess can reach this platform, for the webhook
+	// signing proxy. Loopback by default, since the engine runs here.
+	SelfURL string
+
 	// The Python agent service.
 	AgentServiceURL string
 	AgentTimeout    time.Duration
@@ -88,6 +95,8 @@ func Load() (Config, error) {
 		EnginePath:      env("ARENA_ENGINE_PATH", filepath.Join(root, "engine", "target", "release", "arena-engine")),
 		DataDir:         env("ARENA_DATA_DIR", filepath.Join(root, "data")),
 		FrontendDir:     env("ARENA_FRONTEND_DIR", filepath.Join(root, "frontend", "dist")),
+		RepoRoot:        root,
+		SelfURL:         env("ARENA_SELF_URL", "http://127.0.0.1"+env("ARENA_ADDR", ":8080")),
 		AgentServiceURL: env("ARENA_AGENT_URL", "http://127.0.0.1:8100"),
 		AgentTimeout:    envDuration("ARENA_AGENT_TIMEOUT", 20*time.Second),
 		SandboxURL:      env("ARENA_SANDBOX_URL", ""),
