@@ -12,6 +12,7 @@ pub mod fillmodel;
 pub mod indicators;
 pub mod report;
 pub mod risk;
+pub mod screen;
 pub mod snapshot;
 
 pub use engine::{EngineConfig, SimEngine};

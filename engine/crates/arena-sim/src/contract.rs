@@ -190,6 +190,14 @@ pub struct DecisionRequest {
     pub history: Vec<(String, Vec<HistoryBar>)>,
     pub technicals: Vec<(String, Technicals)>,
     pub books: Vec<BookView>,
+    /// One row per symbol in the universe, always.
+    ///
+    /// `history`, `technicals` and `books` cover only what the agent holds once
+    /// the universe is large; this covers everything. Screening a universe and
+    /// then looking closer at a shortlist is what makes choosing from hundreds
+    /// of names fit inside a decision.
+    #[serde(default)]
+    pub screen: Vec<crate::screen::ScreenRow>,
     pub portfolio: PortfolioView,
     pub open_orders: Vec<OpenOrderView>,
     pub recent_trades: Vec<TradeView>,

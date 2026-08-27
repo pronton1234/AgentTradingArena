@@ -148,6 +148,7 @@ mod tests {
 
     fn dummy_request() -> DecisionRequest {
         DecisionRequest {
+            screen: Vec::new(),
             session_id: "s".into(),
             agent_id: 1,
             agent_name: "a".into(),

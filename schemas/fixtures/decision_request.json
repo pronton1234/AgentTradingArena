@@ -140,6 +140,53 @@
       }
     ]
   ],
+  "screen": [
+    {
+      "symbol": "BTC-USD",
+      "last": 95000.0,
+      "is_open": true,
+      "ret_1": 0.004,
+      "ret_5": 0.021,
+      "ret_20": 0.084,
+      "ret_60": 0.15,
+      "realized_vol": 0.42,
+      "rsi": 58.0,
+      "atr": 2.4,
+      "range_pos": 0.78,
+      "volume_ratio": 1.35,
+      "corr_to_universe": 0.81
+    },
+    {
+      "symbol": "AAPL",
+      "last": 243.12,
+      "is_open": false,
+      "ret_1": 0.001,
+      "ret_5": 0.01,
+      "ret_20": 0.047,
+      "ret_60": 0.09,
+      "realized_vol": 0.33,
+      "rsi": 51.0,
+      "atr": 1.9,
+      "range_pos": 0.58,
+      "volume_ratio": 1.15,
+      "corr_to_universe": 0.46
+    },
+    {
+      "symbol": "KXBTCD-25JAN01-B100000",
+      "last": 0.32,
+      "is_open": true,
+      "ret_1": -0.002,
+      "ret_5": -0.001,
+      "ret_20": 0.01,
+      "ret_60": null,
+      "realized_vol": 0.24,
+      "rsi": 44.0,
+      "atr": 1.4,
+      "range_pos": 0.38,
+      "volume_ratio": 0.95,
+      "corr_to_universe": 0.11
+    }
+  ],
   "books": [
     {
       "symbol": "BTC-USD",

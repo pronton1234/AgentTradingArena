@@ -188,6 +188,29 @@ class StrategyNote(_Lenient):
     tag: str = ""
 
 
+class ScreenRow(_Lenient):
+    """One symbol's summary, for choosing what to look at.
+
+    Every symbol in the universe gets one of these every decision. Deep history
+    is reserved for what the agent holds, so this is how it sees everything else
+    — and the only reason choosing from hundreds of names fits in a decision.
+    """
+
+    symbol: str
+    last: float = 0.0
+    is_open: bool = True
+    ret_1: float | None = None
+    ret_5: float | None = None
+    ret_20: float | None = None
+    ret_60: float | None = None
+    realized_vol: float | None = None
+    rsi: float | None = None
+    atr: float | None = None
+    range_pos: float | None = None
+    volume_ratio: float | None = None
+    corr_to_universe: float | None = None
+
+
 class DecisionRequest(_Lenient):
     session_id: str = ""
     agent_id: int = 0
@@ -203,6 +226,7 @@ class DecisionRequest(_Lenient):
     # charts want a stable order.
     history: list[tuple[str, list[HistoryBar]]] = Field(default_factory=list)
     technicals: list[tuple[str, Technicals]] = Field(default_factory=list)
+    screen: list[ScreenRow] = Field(default_factory=list)
     books: list[BookView] = Field(default_factory=list)
     portfolio: PortfolioView = Field(default_factory=PortfolioView)
     open_orders: list[OpenOrderView] = Field(default_factory=list)

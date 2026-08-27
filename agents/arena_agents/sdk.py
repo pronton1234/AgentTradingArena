@@ -37,6 +37,8 @@ __all__ = [
     "limits",
     "open_orders",
     "notes",
+    "screen",
+    "rank",
     "symbols",
     "is_open",
     "size_for",
@@ -152,6 +154,51 @@ def open_orders(state: AgentState) -> list[dict[str, Any]]:
 def notes(state: AgentState) -> list[str]:
     """Notes you wrote to yourself on earlier decisions."""
     return [n.note for n in state["request"].strategy_notes]
+
+
+def screen(state: AgentState, only_open: bool = True) -> list[dict[str, Any]]:
+    """Every symbol in your universe, one row each.
+
+    This is how you choose *what* to trade. A decision cannot carry three
+    hundred bars for five hundred symbols, so every name gets a summary and you
+    fetch history for the few worth a closer look.
+
+    Each row has ``symbol``, ``last``, and — where enough history exists —
+    ``ret_1``, ``ret_5``, ``ret_20``, ``ret_60``, ``realized_vol``, ``rsi``,
+    ``atr``, ``range_pos`` (0 at the 52-week low, 1 at the high),
+    ``volume_ratio`` (against its own average) and ``corr_to_universe``.
+
+    Anything that cannot be computed yet is ``None``, not zero. A symbol listed
+    last week has no sixty-bar return, and treating absence as zero is how an
+    agent ends up ranking a newcomer as the worst performer in the market.
+
+    Correlation is the one worth dwelling on: ranking on momentum alone
+    reliably picks five names that are the same bet, and ``corr_to_universe``
+    is what lets you notice before the drawdown does it for you.
+    """
+    rows = [r.model_dump() for r in state["request"].screen]
+    if only_open:
+        rows = [r for r in rows if r.get("is_open", True)]
+    return rows
+
+
+def rank(
+    state: AgentState,
+    by: str,
+    descending: bool = True,
+    limit: int = 0,
+    only_open: bool = True,
+) -> list[dict[str, Any]]:
+    """The universe sorted by one screening field, best first.
+
+    Sorting a hundred rows by hand is the same six lines in every agent, and the
+    subtle part — that ``None`` must sink rather than sort as zero — is the part
+    people get wrong. A symbol with no reading is not a symbol with a reading of
+    nothing.
+    """
+    rows = [r for r in screen(state, only_open=only_open) if r.get(by) is not None]
+    rows.sort(key=lambda r: r[by], reverse=descending)
+    return rows[:limit] if limit > 0 else rows
 
 
 def symbols(state: AgentState) -> list[str]:
