@@ -1,40 +1,44 @@
 /**
- * The live arena.
+ * The live terminal.
  *
- * Ordered by what a visitor needs first: who is winning, then why they traded,
- * then the market they traded in. The order book is real and interesting but it
- * is the most specialist thing on the page, so it sits last rather than first.
+ * One chart, every market, real bars. Scroll to zoom, drag to pan, and the
+ * crosshair reads out the bar under the pointer — so "what was BTC doing last
+ * March" and "what is it doing now" are the same gesture rather than two
+ * different pages.
  *
- * Everything arrives over one WebSocket. REST paints the initial state, because
- * a viewer who opens the page between 30-second ticks should not watch an empty
- * screen for half a minute.
+ * What replaced what: the old chart accumulated live ticks in the browser and
+ * drew a line through them. It had no history, nothing to hover, and it
+ * started empty on every reload. It looked like a chart and behaved like a
+ * log.
+ *
+ * The agents' trades are drawn on the bars they happened in, and clicking one
+ * opens the exact market snapshot that agent saw at that moment. That is the
+ * point of the whole site: not "an AI traded", but here is what it knew and
+ * here is what it decided.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, ArenaSocket } from "../api/client";
-import type {
-  ArenaSnapshot,
-  Book,
-  Fill,
-  InstrumentState,
-  LeaderboardRow,
-  ReasoningEvent,
-  Tick,
-} from "../api/types";
-import { AgentCard } from "../components/AgentCard";
-import { Chart, type Marker, type Series } from "../components/Chart";
+import { CandleChart, type TradeMarker } from "../components/CandleChart";
+import { ChartControls } from "../components/ChartControls";
 import { Framing } from "../components/Framing";
-import { OrderBook } from "../components/OrderBook";
+import { MarketSwitcher, type MarketTab } from "../components/MarketSwitcher";
 import { ReasoningFeed } from "../components/ReasoningFeed";
-import { TERMS, Tooltip } from "../components/Tooltip";
-import { WarmingUp } from "../components/WarmingUp";
-import { identityFor } from "../lib/agents";
-import { clockTime, percent, price as fmtPrice } from "../lib/format";
+import { AgentXray } from "../components/AgentXray";
+import { ArenaSocket, api } from "../api/client";
+import { applyLivePrice, type Candle } from "../lib/candles";
+import { money, percent } from "../lib/format";
+import type {
+  ArenaSnapshot, CandleInterval, CandleSet, Fill,
+  LeaderboardRow, ReasoningEvent, Tick,
+} from "../api/types";
 
-const MAX_REASONING = 140;
-const MAX_TICKS = 400;
-/** The slowest signal any agent uses is a 30-bar average. */
-const BARS_BEFORE_TRADING = 30;
+const MAX_REASONING = 120;
+
+/** Milliseconds one bar covers, for merging the live price into it. */
+const INTERVAL_MS: Record<CandleInterval, number> = {
+  "1m": 60_000, "5m": 300_000, "15m": 900_000,
+  "1h": 3_600_000, "6h": 21_600_000, "1d": 86_400_000,
+};
 
 export function LiveArena() {
   const [snapshot, setSnapshot] = useState<ArenaSnapshot | null>(null);
@@ -42,48 +46,76 @@ export function LiveArena() {
   const [reasoning, setReasoning] = useState<ReasoningEvent[]>([]);
   const [fills, setFills] = useState<Fill[]>([]);
   const [quotes, setQuotes] = useState<Record<string, Tick>>({});
-  const [books, setBooks] = useState<Record<string, Book>>({});
-  const [priceHistory, setPriceHistory] = useState<Record<string, { x: number; y: number }[]>>({});
-  const [equityCurves, setEquityCurves] = useState<Record<number, number[]>>({});
   const [connected, setConnected] = useState(false);
-  const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
-  const [selectedAgent, setSelectedAgent] = useState<number | undefined>();
-  const [showBook, setShowBook] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // --- initial paint -------------------------------------------------------
+  const [symbol, setSymbol] = useState<string | null>(null);
+  const [interval, setInterval] = useState<CandleInterval>("5m");
+  const [range, setRange] = useState("5d");
+  const [candles, setCandles] = useState<CandleSet | null>(null);
+  const [loadingBars, setLoadingBars] = useState(false);
+  const [barsError, setBarsError] = useState<string | null>(null);
+
+  // Open on a wide screen, closed on a phone: the chart is what people come
+  // for, and a feed that covers it is a feed in the way.
+  const [reasoningOpen, setReasoningOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth > 900,
+  );
+  const [xray, setXray] = useState<{ fill: Fill; event?: ReasoningEvent } | null>(null);
+
+  // --- initial load --------------------------------------------------------
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [snap, board, events, recentFills] = await Promise.all([
-          api.arena(),
-          api.leaderboard(),
-          api.reasoning(MAX_REASONING),
-          api.arenaFills(150),
+        const [snap, board, events, recent] = await Promise.all([
+          api.arena(), api.leaderboard(), api.reasoning(MAX_REASONING), api.arenaFills(400),
         ]);
         if (cancelled) return;
         setSnapshot(snap);
         setLeaderboard(board);
         setReasoning(events);
-        setFills(recentFills);
-        if (snap.instruments?.length) setSelectedSymbol((s) => s ?? snap.instruments![0]!.symbol);
-
-        // Seed the chart from the engine's own bar history so it has a shape
-        // immediately rather than drawing itself one tick at a time.
-        const seeded: Record<string, { x: number; y: number }[]> = {};
-        for (const inst of snap.instruments ?? []) {
-          if (inst.history?.length) seeded[inst.symbol] = inst.history.map((b) => ({ x: b.ts, y: b.close }));
-        }
-        if (Object.keys(seeded).length) setPriceHistory(seeded);
+        setFills(recent);
+        if (snap.instruments?.length) setSymbol((s) => s ?? snap.instruments![0]!.symbol);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   }, []);
+
+  // --- bars ----------------------------------------------------------------
+  //
+  // Refetched whenever the symbol, resolution or range changes. Not on every
+  // tick: a closed bar never changes, and the live price is merged into the
+  // forming one client-side.
+  useEffect(() => {
+    if (!symbol) return;
+    const abort = new AbortController();
+    setLoadingBars(true);
+    setBarsError(null);
+
+    api.candles(symbol, interval, range, abort.signal)
+      .then((set) => { if (!abort.signal.aborted) setCandles(set); })
+      .catch((e) => {
+        if (abort.signal.aborted) return;
+        setCandles(null);
+        setBarsError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => { if (!abort.signal.aborted) setLoadingBars(false); });
+
+    return () => abort.abort();
+  }, [symbol, interval, range]);
+
+  // Keep the newest bars fresh while the page is open.
+  useEffect(() => {
+    if (!symbol) return;
+    const every = interval === "1m" ? 30_000 : interval === "5m" ? 60_000 : 300_000;
+    const timer = window.setInterval(() => {
+      api.candles(symbol, interval, range).then(setCandles).catch(() => {});
+    }, every);
+    return () => window.clearInterval(timer);
+  }, [symbol, interval, range]);
 
   // --- live socket ---------------------------------------------------------
   useEffect(() => {
@@ -91,409 +123,375 @@ export function LiveArena() {
     const off = [
       socket.onStatus(setConnected),
       socket.on<Tick>("prices", (m) => {
-        const tick = m.data;
-        setQuotes((prev) => ({ ...prev, [tick.symbol]: tick }));
-        setPriceHistory((prev) => {
-          const value = tick.last > 0 ? tick.last : (tick.bid + tick.ask) / 2;
-          if (value <= 0) return prev;
-          const series = prev[tick.symbol] ?? [];
-          // Capped: a dashboard left open all day would otherwise accumulate
-          // hundreds of thousands of points and stall.
-          return { ...prev, [tick.symbol]: [...series, { x: tick.ts, y: value }].slice(-MAX_TICKS) };
-        });
-      }),
-      socket.on<Book>("book", (m) => {
-        const symbol = m.topic.slice(m.topic.indexOf(":") + 1);
-        setBooks((prev) => ({ ...prev, [symbol]: m.data }));
+        setQuotes((prev) => ({ ...prev, [m.data.symbol]: m.data }));
       }),
       socket.on<ReasoningEvent>("reasoning", (m) => {
         setReasoning((prev) => [m.data, ...prev].slice(0, MAX_REASONING));
       }),
-      socket.on<LeaderboardRow[]>("leaderboard", (m) => {
-        if (Array.isArray(m.data)) setLeaderboard(m.data);
+      socket.on<Fill>("fills", (m) => {
+        setFills((prev) => [...prev, m.data].slice(-400));
       }),
+      socket.on<LeaderboardRow[]>("leaderboard", (m) => setLeaderboard(m.data)),
+      socket.on<ArenaSnapshot>("snapshot", (m) => setSnapshot(m.data)),
     ];
+    // Handlers first, then connect: a message that arrives between opening the
+    // socket and registering a subscriber would otherwise be dropped.
     socket.connect();
-    return () => {
-      for (const fn of off) fn();
-      socket.close();
-    };
+    return () => { off.forEach((fn) => fn()); socket.close(); };
   }, []);
 
-  // --- slow poll for things that only change on the tick -------------------
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      api.arena().then(setSnapshot).catch(() => {});
-      api.arenaFills(150).then(setFills).catch(() => {});
-    }, 15_000);
-    return () => window.clearInterval(id);
-  }, []);
+  // --- derived -------------------------------------------------------------
 
-  // Equity histories power the sparkline on each agent card.
-  useEffect(() => {
-    const session = snapshot?.session_id;
-    const ids = leaderboard.map((r) => r.agent_id);
-    if (!session || ids.length === 0) return;
+  const livePrice = symbol ? priceOf(quotes[symbol]) : 0;
 
-    let cancelled = false;
-    const load = () => {
-      Promise.all(
-        ids.map((id) =>
-          api
-            .sessionEquity(session, id)
-            .then((points) => [id, points.map((p) => p.equity)] as const)
-            .catch(() => [id, [] as number[]] as const),
-        ),
-      ).then((pairs) => {
-        if (cancelled) return;
-        setEquityCurves(Object.fromEntries(pairs));
-      });
-    };
-    load();
-    const id = window.setInterval(load, 30_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
-  }, [snapshot?.session_id, leaderboard.length]);
+  // The last bar from the API closed when the provider answered. A tick since
+  // then belongs in that bar, not in a new one.
+  const bars: Candle[] = useMemo(() => {
+    if (!candles) return [];
+    if (!livePrice) return candles.bars;
+    return applyLivePrice(candles.bars, livePrice, INTERVAL_MS[interval], Date.now());
+  }, [candles, livePrice, interval]);
 
-  const instruments: InstrumentState[] = useMemo(() => {
-    return (snapshot?.instruments ?? []).map((inst) => {
-      const live = quotes[inst.symbol];
-      if (!live) return inst;
-      return {
-        ...inst,
-        bid: live.bid,
-        ask: live.ask,
-        last: live.last,
-        mid: live.bid > 0 && live.ask > 0 ? (live.bid + live.ask) / 2 : live.last,
-        is_open: live.is_open,
-      };
-    });
-  }, [snapshot, quotes]);
-
-  const active = instruments.find((i) => i.symbol === selectedSymbol) ?? instruments[0];
-
-  const modelFor = useCallback(
-    (agentId: number) => {
-      const agent = snapshot?.agents?.find((a) => a.agent_id === agentId);
-      if (!agent) return undefined;
-      const event = reasoning.find((e) => e.agent_id === agentId && e.model);
-      return event?.model;
-    },
-    [snapshot, reasoning],
+  // Sparklines come from the market, not from the arena's own tick history.
+  //
+  // The arena accumulates a couple of points a minute, so a session that
+  // started ten minutes ago produces a flat line and a 0.00% change on every
+  // tab — which is exactly the uninformative thing the sparklines exist to
+  // fix. A day of real bars says something whether the arena has been running
+  // for ten minutes or a week.
+  const [tabBars, setTabBars] = useState<Record<string, number[]>>({});
+  const symbols = useMemo(
+    () => (snapshot?.instruments ?? []).map((i) => i.symbol).join(","),
+    [snapshot],
   );
 
-  const chartSeries: Series[] = useMemo(() => {
-    if (!active) return [];
-    const points = priceHistory[active.symbol] ?? [];
-    return points.length > 1
-      ? [{ key: active.symbol, label: active.symbol, color: "var(--amber)", points }]
-      : [];
-  }, [active, priceHistory]);
-
-  const markers: Marker[] = useMemo(() => {
-    if (!active) return [];
-    return fills
-      .filter((f) => f.symbol === active.symbol)
-      .slice(0, 40)
-      .map((f) => ({
-        x: f.ts,
-        y: f.price,
-        kind: f.vs_agent ? ("agent" as const) : f.side === "buy" ? ("buy" as const) : ("sell" as const),
-        title: `${f.side} ${f.qty} @ ${f.price}${f.vs_agent ? " — against another agent" : ""}`,
-      }));
-  }, [active, fills]);
-
-  const agentPrices = useMemo(() => {
-    const set = new Set<number>();
-    for (const agent of snapshot?.agents ?? []) {
-      for (const order of (agent.open_orders ?? []) as { symbol: string; price: number }[]) {
-        if (order.symbol === active?.symbol) set.add(order.price);
-      }
+  useEffect(() => {
+    if (!symbols) return;
+    const abort = new AbortController();
+    for (const sym of symbols.split(",")) {
+      api.candles(sym, "5m", "1d", abort.signal)
+        .then((set) => {
+          if (abort.signal.aborted) return;
+          setTabBars((prev) => ({ ...prev, [sym]: set.bars.map((b) => b.c).slice(-48) }));
+        })
+        // Prediction markets have no bars, and that is not an error worth
+        // showing — the tab simply carries no sparkline.
+        .catch(() => {});
     }
-    return set;
-  }, [snapshot, active]);
+    return () => abort.abort();
+  }, [symbols]);
 
-  // Nobody has traded yet and the histories are short: that is warming up, not
-  // a fault, and the page should say which.
-  const barsCollected = active?.history?.length ?? 0;
-  const anyTrades = leaderboard.some((r) => r.num_trades > 0) || fills.length > 0;
-  const warming = !anyTrades && barsCollected < BARS_BEFORE_TRADING;
+  const tabs: MarketTab[] = useMemo(() => {
+    const instruments = snapshot?.instruments ?? [];
+    return instruments.map((inst) => {
+      const tick = quotes[inst.symbol];
+      const closes = tabBars[inst.symbol] ?? (inst.history ?? []).map((b) => b.close).slice(-40);
+      const last = priceOf(tick) || inst.last || closes[closes.length - 1] || 0;
+      const first = closes[0];
+      return {
+        symbol: inst.symbol,
+        label: inst.symbol,
+        class: inst.class,
+        history: closes,
+        change: first && first > 0 && last > 0 ? last / first - 1 : 0,
+        last,
+        open: inst.is_open,
+      };
+    });
+  }, [snapshot, quotes, tabBars]);
 
-  if (error) return <Notice title="Cannot reach the platform" body={error} />;
-  if (!snapshot) return <Notice title="Connecting" body="Loading the arena…" />;
-  if (!snapshot.running) {
+  const markers: TradeMarker[] = useMemo(() => {
+    if (!symbol) return [];
+    return fills
+      .filter((f) => f.symbol === symbol)
+      .map((f) => {
+        const id = f.agent_id ?? 0;
+        return {
+          ts: f.ts,
+          price: f.price,
+          side: (f.side === "buy" ? "buy" : "sell") as "buy" | "sell",
+          agentId: id,
+          agentName: nameOf(id, leaderboard),
+          colour: agentColour(id),
+          detail: f,
+        };
+      });
+  }, [fills, symbol, leaderboard]);
+
+  const openXray = useCallback((marker: TradeMarker) => {
+    const fill = marker.detail as Fill;
+    // The reasoning the agent published closest to the moment it traded.
+    const event = reasoning
+      .filter((e) => e.agent_id === (fill.agent_id ?? 0) && e.ts <= fill.ts + 1e9)
+      .sort((a, b) => Math.abs(a.ts - fill.ts) - Math.abs(b.ts - fill.ts))[0];
+    setXray({ fill, event });
+  }, [reasoning]);
+
+  if (error) {
+    return <Centred>Could not reach the arena: {error}</Centred>;
+  }
+  if (!snapshot) {
+    return <Centred>Connecting…</Centred>;
+  }
+  if (!snapshot.session_id) {
     return (
       <Notice
-        title="No session running"
-        body="Start the platform with ARENA_AUTOSTART=1 to open a live arena, or open a finished backtest to see how the agents did against years of history."
+        title="No live session is running"
+        body="The arena runs continuously when it is enabled. Backtests, duels and the ladder all work without it."
       />
     );
   }
 
-  const venues = [...new Set(instruments.map((i) => i.venue).filter(Boolean))].slice(0, 3);
+  const activeTab = tabs.find((t) => t.symbol === symbol);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", minHeight: 0, flexGrow: 1 }}>
-      <Framing agentCount={leaderboard.length} venues={venues} live={connected} />
+    <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+      <Framing
+        agentCount={leaderboard.length || 3}
+        venues={venuesOf(snapshot)}
+        live={connected}
+      />
 
-      {/* markets */}
-      <div style={{ display: "flex", borderBottom: "1px solid var(--rule)", overflowX: "auto" }}>
-        {instruments.map((inst) => {
-          const isActive = inst.symbol === active?.symbol;
-          const change = inst.technicals?.momentum;
-          return (
-            <button
-              key={inst.symbol}
-              onClick={() => setSelectedSymbol(inst.symbol)}
-              style={{
-                flex: "1 0 auto",
-                minWidth: 178,
-                textAlign: "left",
-                padding: "12px 20px",
-                borderRight: "1px solid var(--rule-soft)",
-                background: isActive ? "var(--ground-raised)" : "transparent",
-                boxShadow: isActive ? "inset 0 -2px 0 var(--amber)" : undefined,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                <span style={{ fontSize: 12.5, fontWeight: 600, color: inst.is_open ? "var(--ink)" : "var(--ink-dim)" }}>
-                  {inst.symbol}
-                </span>
-                {!inst.is_open && (
-                  <span style={{ fontSize: 9, letterSpacing: "0.1em", color: "var(--ink-faint)" }}>CLOSED</span>
-                )}
-              </div>
-              <div style={{ display: "flex", alignItems: "baseline", gap: 9, marginTop: 4 }}>
-                <span className="num" style={{ fontSize: 19, color: inst.is_open ? "var(--ink)" : "var(--ink-dim)" }}>
-                  {inst.settlement === "binary" ? percent(inst.mid, 1) : fmtPrice(inst.mid)}
-                </span>
-                {change != null && (
-                  <span className="num" style={{ fontSize: 11, color: change >= 0 ? "var(--green)" : "var(--red)" }}>
-                    {percent(change, 2, true)}
-                  </span>
-                )}
-              </div>
-            </button>
-          );
-        })}
+      <MarketSwitcher tabs={tabs} active={symbol ?? ""} onSelect={setSymbol} />
+
+      <div className="terminal-body">
+        <main style={{ flex: 1, minWidth: 0, overflow: "auto" }}>
+          <Header tab={activeTab} live={livePrice} source={candles?.source} />
+
+          <ChartControls
+            interval={interval}
+            range={range}
+            available={candles?.available ?? []}
+            onInterval={setInterval}
+            onRange={setRange}
+          />
+
+          {candles?.truncated && (
+            <Note>
+              Only {shallowestReach(candles)} of {interval} history exists for this market — showing
+              everything there is.
+            </Note>
+          )}
+          {barsError && <Note tone="bad">{barsError}</Note>}
+
+          <CandleChart
+            bars={bars}
+            markers={markers}
+            onMarkerClick={openXray}
+            loading={loadingBars}
+            height={430}
+          />
+
+          <Standings rows={leaderboard} />
+        </main>
+
+        <ReasoningPanel
+          open={reasoningOpen}
+          onToggle={() => setReasoningOpen((v) => !v)}
+          events={reasoning}
+          live={connected}
+        />
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(300px, 350px)", flexGrow: 1, minHeight: 0 }}>
-        {/* ── left: standings, then the market ───────────────────────── */}
-        <div style={{ borderRight: "1px solid var(--rule)", overflowY: "auto", minWidth: 0 }}>
-          <div style={{ padding: "22px 24px 8px" }}>
-            <SectionHead title="Standings" hint={`each started with $${(snapshot.starting_cash ?? 0).toLocaleString("en-US")}`} />
-            {warming && (
-              <div style={{ margin: "4px 0 18px" }}>
-                <WarmingUp
-                  barsCollected={barsCollected}
-                  barsNeeded={BARS_BEFORE_TRADING}
-                  intervalLabel={snapshot.tick_interval ?? "30s"}
-                />
-              </div>
-            )}
-            <div style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 4 }}>
-              {leaderboard.map((row) => (
-                <AgentCard
-                  key={row.agent_id}
-                  row={row}
-                  equityCurve={equityCurves[row.agent_id]}
-                  startingCash={snapshot.starting_cash ?? 100_000}
-                  model={modelFor(row.agent_id)}
-                  selected={selectedAgent === row.agent_id}
-                  onSelect={() => setSelectedAgent((p) => (p === row.agent_id ? undefined : row.agent_id))}
-                />
-              ))}
-            </div>
-            {selectedAgent !== undefined && (
-              <SelectedAgent
-                snapshot={snapshot}
-                agentId={selectedAgent}
-                onClear={() => setSelectedAgent(undefined)}
-              />
-            )}
-          </div>
-
-          <div style={{ padding: "18px 24px 8px", borderTop: "1px solid var(--rule)", marginTop: 18 }}>
-            <SectionHead
-              title={active?.symbol ?? "Market"}
-              hint="every trade an agent makes is marked on the line"
-            />
-            <ChartLegend />
-            <Chart
-              series={chartSeries}
-              markers={markers}
-              height={230}
-              fillFirst
-              yFormat={(v) => (active?.settlement === "binary" ? `${(v * 100).toFixed(0)}%` : fmtPrice(v, 0))}
-              xFormat={clockTime}
-              emptyMessage="waiting for the first quotes"
-            />
-          </div>
-
-          <div style={{ padding: "4px 24px 26px" }}>
-            <button
-              onClick={() => setShowBook((v) => !v)}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "10px 0",
-                width: "100%",
-                borderTop: "1px solid var(--rule-soft)",
-              }}
-            >
-              <span style={{ color: "var(--ink-faint)", fontSize: 11, transform: showBook ? "rotate(90deg)" : "none", transition: "transform 140ms" }}>
-                ▶
-              </span>
-              <span className="label" style={{ color: "var(--ink-dim)" }}>
-                <Tooltip term={TERMS.book} below>order book</Tooltip>
-              </span>
-              <span style={{ fontSize: 11, color: "var(--ink-faint)" }}>
-                — where the agents' resting orders sit
-              </span>
-            </button>
-            {showBook && (
-              <div style={{ maxWidth: 420, paddingTop: 6 }}>
-                <OrderBook
-                  book={active ? (books[active.symbol] ?? active.book) : null}
-                  symbol={active?.symbol ?? ""}
-                  mid={active?.mid ?? 0}
-                  spreadFrac={active?.spread_frac ?? 0}
-                  agentPrices={agentPrices}
-                />
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* ── right: why ─────────────────────────────────────────────── */}
-        <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
-          <div style={{ padding: "22px 20px 12px" }}>
-            <SectionHead
-              title="Why they traded"
-              hint={connected ? "live" : "reconnecting…"}
-              hintColor={connected ? "var(--green)" : "var(--red)"}
-            />
-            {selectedAgent !== undefined && (
-              <button
-                onClick={() => setSelectedAgent(undefined)}
-                style={{
-                  fontSize: 10,
-                  letterSpacing: "0.1em",
-                  color: "var(--amber)",
-                  border: "1px solid #4a3c20",
-                  padding: "3px 8px",
-                  marginBottom: 12,
-                }}
-              >
-                SHOWING ONE AGENT · CLEAR
-              </button>
-            )}
-          </div>
-          <div style={{ flexGrow: 1, minHeight: 0, overflowY: "auto", padding: "0 20px 24px" }}>
-            <ReasoningFeed events={reasoning} filterAgent={selectedAgent} />
-          </div>
-        </div>
-      </div>
+      {xray && <AgentXray fill={xray.fill} event={xray.event} onClose={() => setXray(null)} />}
     </div>
   );
 }
 
-/** The selected agent's open positions — what it is holding right now. */
-function SelectedAgent({
-  snapshot,
-  agentId,
-  onClear,
-}: {
-  snapshot: ArenaSnapshot;
-  agentId: number;
-  onClear: () => void;
-}) {
-  const agent = snapshot.agents?.find((a) => a.agent_id === agentId);
-  if (!agent) return null;
-  const identity = identityFor(agent.strategy);
-  const positions = agent.positions ?? [];
+// --- pieces ----------------------------------------------------------------
 
+function Header({ tab, live, source }: { tab?: MarketTab; live: number; source?: string }) {
+  if (!tab) return null;
+  const price = live || tab.last;
+  const up = tab.change >= 0;
   return (
-    <div style={{ marginTop: 14, padding: "14px 16px", background: "var(--ground-inset)", borderLeft: `2px solid ${identity.color}` }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12 }}>
-        <span style={{ fontSize: 12.5, fontWeight: 600 }}>{agent.name} is holding</span>
-        <button onClick={onClear} className="label" style={{ color: "var(--amber)" }}>
-          close
-        </button>
-      </div>
-
-      {positions.length === 0 ? (
-        <div style={{ fontSize: 12, color: "var(--ink-dim)", marginTop: 8 }}>
-          Nothing — it is all in cash, waiting for a signal it likes.
-        </div>
-      ) : (
-        <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
-          {positions.map((p) => (
-            <div key={p.symbol} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
-              <span style={{ fontSize: 12.5 }}>
-                <span className="num">{p.qty > 0 ? "+" : ""}{p.qty.toFixed(4)}</span> {p.symbol}
-                <span style={{ color: "var(--ink-faint)", fontSize: 11 }}> {p.qty > 0 ? " (betting it rises)" : " (betting it falls)"}</span>
-              </span>
-              <span
-                className="num"
-                style={{ fontSize: 12.5, color: p.unrealized_pnl >= 0 ? "var(--green)" : "var(--red)" }}
-              >
-                {p.unrealized_pnl >= 0 ? "+" : "−"}${Math.abs(p.unrealized_pnl).toFixed(2)}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div style={{ fontSize: 11.5, color: "var(--ink-faint)", marginTop: 12, lineHeight: 1.5 }}>
-        Loses money when: {identity.risk.toLowerCase()}.
-      </div>
-    </div>
-  );
-}
-
-function SectionHead({ title, hint, hintColor }: { title: string; hint?: string; hintColor?: string }) {
-  return (
-    <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
-      <span className="serif" style={{ fontSize: 19 }}>
-        {title}
+    <div
+      style={{
+        display: "flex",
+        alignItems: "baseline",
+        gap: 14,
+        padding: "12px 14px 8px",
+        flexWrap: "wrap",
+      }}
+    >
+      <h1 className="serif" style={{ fontSize: 23, margin: 0 }}>{tab.symbol}</h1>
+      <span className="num" style={{ fontSize: 21, color: "var(--ink)" }}>
+        {money(price, price < 10 ? 4 : 2)}
       </span>
-      {hint && (
-        <span className="label" style={{ color: hintColor ?? "var(--ink-label)" }}>
-          {hint}
+      <span className="num" style={{ fontSize: 13, color: up ? "var(--green)" : "var(--red)" }}>
+        {percent(tab.change, 2, true)}
+      </span>
+      <span style={{ flex: 1 }} />
+      {source && (
+        <span className="label" style={{ color: "var(--ink-faint)", fontSize: 9.5 }}>
+          bars via {source}
         </span>
       )}
     </div>
   );
 }
 
-function ChartLegend() {
+function Standings({ rows }: { rows: LeaderboardRow[] }) {
+  if (rows.length === 0) return null;
   return (
-    <div style={{ display: "flex", gap: 16, marginBottom: 8, flexWrap: "wrap" }}>
-      <LegendItem color="var(--green)" label="bought" shape="up" />
-      <LegendItem color="var(--red)" label="sold" shape="down" />
-      <LegendItem color="var(--amber)" label="traded with another agent" shape="ring" />
+    <div style={{ padding: "14px", borderTop: "1px solid var(--rule)" }}>
+      <h2 className="label" style={{ color: "var(--ink-label)", margin: "0 0 9px" }}>
+        Standings · each started with $100,000
+      </h2>
+      <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+        {rows.map((row) => {
+          const up = row.return_frac >= 0;
+          return (
+            <div
+              key={row.agent_id}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                padding: "8px 11px",
+                background: "var(--ground-raised)",
+                borderLeft: `2px solid ${agentColour(row.agent_id)}`,
+                fontSize: 12.5,
+                flexWrap: "wrap",
+              }}
+            >
+              <span style={{ color: "var(--ink)", flex: "1 1 130px", minWidth: 0 }}>
+                {row.agent_name}
+              </span>
+              <span className="num" style={{ color: "var(--ink-dim)", fontSize: 11.5 }}>
+                {row.num_trades} trades
+              </span>
+              <span className="num" style={{ color: "var(--ink)", minWidth: 88, textAlign: "right" }}>
+                {money(row.equity, 0)}
+              </span>
+              <span
+                className="num"
+                style={{ color: up ? "var(--green)" : "var(--red)", minWidth: 62, textAlign: "right" }}
+              >
+                {percent(row.return_frac, 2, true)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
 
-function LegendItem({ color, label, shape }: { color: string; label: string; shape: "up" | "down" | "ring" }) {
+/** The reasoning feed, collapsible so the chart can have the room. */
+function ReasoningPanel({
+  open, onToggle, events, live,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  events: ReasoningEvent[];
+  live: boolean;
+}) {
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-      <svg width="9" height="9" viewBox="0 0 9 9" aria-hidden="true">
-        {shape === "up" && <path d="M4.5 0.5 L8.5 7.5 L0.5 7.5 Z" fill={color} />}
-        {shape === "down" && <path d="M4.5 8.5 L0.5 1.5 L8.5 1.5 Z" fill={color} />}
-        {shape === "ring" && <circle cx="4.5" cy="4.5" r="3.5" fill="none" stroke={color} strokeWidth="1.6" />}
-      </svg>
-      <span style={{ fontSize: 11, color: "var(--ink-dim)" }}>{label}</span>
-    </span>
+    <aside className="terminal-panel" style={{ width: open ? 356 : 40 }}>
+      <button
+        onClick={onToggle}
+        aria-expanded={open}
+        title={open ? "Hide the reasoning feed" : "Show the reasoning feed"}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "10px 12px",
+          borderBottom: open ? "1px solid var(--rule-soft)" : "none",
+          width: "100%",
+        }}
+      >
+        <span style={{ color: "var(--ink-dim)", fontSize: 12 }}>{open ? "›" : "‹"}</span>
+        {open && (
+          <>
+            <span className="label" style={{ color: "var(--ink-label)" }}>Why they traded</span>
+            <span style={{ flex: 1 }} />
+            <span
+              className="label"
+              style={{ color: live ? "var(--green)" : "var(--ink-faint)", fontSize: 9.5 }}
+            >
+              {live ? "live" : "offline"}
+            </span>
+          </>
+        )}
+      </button>
+
+      {open ? (
+        <div style={{ flex: 1, overflow: "auto", padding: "0 12px" }}>
+          <ReasoningFeed events={events} />
+        </div>
+      ) : (
+        <div
+          className="terminal-panel-spine"
+          style={{
+            flex: 1,
+            display: "grid",
+            placeItems: "center",
+            writingMode: "vertical-rl",
+            color: "var(--ink-faint)",
+            fontSize: 10,
+            letterSpacing: "0.1em",
+            textTransform: "uppercase",
+          }}
+        >
+          Why they traded
+        </div>
+      )}
+    </aside>
   );
 }
 
+function Note({ children, tone }: { children: React.ReactNode; tone?: "bad" }) {
+  return (
+    <div
+      style={{
+        margin: "0 14px 6px",
+        padding: "6px 10px",
+        borderRadius: 3,
+        fontSize: 11.5,
+        background: tone === "bad" ? "var(--red-wash)" : "var(--neutral-wash)",
+        color: tone === "bad" ? "var(--red)" : "var(--ink-dim)",
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function Centred({ children }: { children: React.ReactNode }) {
+  return (
+    <div style={{ flex: 1, display: "grid", placeItems: "center", color: "var(--ink-faint)", fontSize: 13 }}>
+      {children}
+    </div>
+  );
+}
+
+// --- helpers ---------------------------------------------------------------
+
+function priceOf(tick?: Tick): number {
+  if (!tick) return 0;
+  if (tick.last > 0) return tick.last;
+  const mid = (tick.bid + tick.ask) / 2;
+  return mid > 0 ? mid : 0;
+}
+
+function venuesOf(snapshot: ArenaSnapshot): string[] {
+  const seen = new Set<string>();
+  for (const inst of snapshot.instruments ?? []) if (inst.venue) seen.add(inst.venue);
+  return [...seen];
+}
+
+function shallowestReach(set: CandleSet): string {
+  const reach = set.available.find((a) => a.interval === set.interval);
+  if (!reach || reach.max_days === 0) return "limited history";
+  return reach.max_days >= 365
+    ? `${Math.round(reach.max_days / 365)} years`
+    : `${reach.max_days} days`;
+}
+
+
+/** Shown in place of the terminal when there is nothing to show. */
 export function Notice({ title, body }: { title: string; body: string }) {
   return (
     <div
@@ -508,10 +506,30 @@ export function Notice({ title, body }: { title: string; body: string }) {
         textAlign: "center",
       }}
     >
-      <div className="serif" style={{ fontSize: 22 }}>
-        {title}
+      <div className="serif" style={{ fontSize: 22 }}>{title}</div>
+      <div style={{ fontSize: 13, color: "var(--ink-dim)", maxWidth: 460, lineHeight: 1.6 }}>
+        {body}
       </div>
-      <div style={{ fontSize: 13, color: "var(--ink-dim)", maxWidth: 460, lineHeight: 1.6 }}>{body}</div>
     </div>
   );
+}
+
+/**
+ * A stable colour per agent.
+ *
+ * By id rather than by strategy: two agents can share a strategy, and on a
+ * chart the thing you need to tell apart is who traded, not what kind of thing
+ * they are.
+ */
+const AGENT_COLOURS = [
+  "var(--amber)", "var(--blue)", "var(--violet)",
+  "var(--green-bright)", "var(--red-bright)",
+];
+
+function agentColour(id: number): string {
+  return AGENT_COLOURS[Math.abs(id) % AGENT_COLOURS.length]!;
+}
+
+function nameOf(id: number, rows: LeaderboardRow[]): string {
+  return rows.find((r) => r.agent_id === id)?.agent_name ?? `agent ${id}`;
 }

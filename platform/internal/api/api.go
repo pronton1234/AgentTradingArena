@@ -28,9 +28,11 @@ import (
 )
 
 type Server struct {
-	Store    store.Store
-	Queue    *jobs.Queue
-	Catalog  *marketdata.Catalog
+	Store   store.Store
+	Queue   *jobs.Queue
+	Catalog *marketdata.Catalog
+	// Bars for the chart. Nil disables the candles endpoint.
+	Candles  *marketdata.Candles
 	Log      *slog.Logger
 	AgentURL string
 	// Origins allowed to call the API from a browser.
@@ -90,6 +92,7 @@ func (s *Server) Routes() http.Handler {
 	s.registerDuelRoutes(mux)
 	s.registerWebhookTestRoutes(mux)
 	s.registerWebhookProxyRoutes(mux)
+	s.registerCandleRoutes(mux)
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/instruments", s.listInstruments)

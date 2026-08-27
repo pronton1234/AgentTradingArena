@@ -437,3 +437,34 @@ export interface WebhookTestResult {
   /** What to do about it, in a sentence. */
   hint?: string;
 }
+
+// --- candles ---------------------------------------------------------------
+
+export type CandleInterval = "1m" | "5m" | "15m" | "1h" | "6h" | "1d";
+
+export interface Candle {
+  ts: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+}
+
+/** What resolutions a symbol can be asked for, and how far back each reaches. */
+export interface Reach {
+  interval: CandleInterval;
+  /** Days of history. Zero means no practical limit. */
+  max_days: number;
+}
+
+export interface CandleSet {
+  symbol: string;
+  class: string;
+  interval: CandleInterval;
+  bars: Candle[];
+  available: Reach[];
+  /** True when the request asked for more history than the provider has. */
+  truncated?: boolean;
+  source: string;
+}

@@ -11,29 +11,57 @@
  * here" — book levels holding agent orders, and agent-versus-agent fills.
  */
 :root {
-  --ground: #14120f;
-  --ground-raised: #191610;
-  --ground-inset: #1c1913;
-  --rule: #2a251d;
-  --rule-soft: #201c16;
-  --rule-faint: #241f19;
+  /* Ground. Near-black now rather than warm brown: a chart with candles and a
+     volume histogram carries far more colour than the old dashboard did, and
+     it needs somewhere quiet to sit. The warmth survives in the raised
+     surfaces, which is where the identity actually lived. */
+  --ground: #0a0908;
+  --ground-raised: #121110;
+  --ground-inset: #171514;
+  --ground-float: #1e1b19;
 
-  --ink: #ece7de;
-  --ink-muted: #b8b0a2;
-  --ink-dim: #8d8578;
-  --ink-faint: #6f6659;
+  --rule: #2b2724;
+  --rule-soft: #201d1b;
+  --rule-faint: #191716;
+
+  --ink: #f2ede4;
+  --ink-muted: #bdb5a8;
+  --ink-dim: #8f887c;
+  --ink-faint: #6b655c;
   --ink-label: #7d7669;
 
-  --amber: #d9a441;
-  --amber-bright: #f0bd5c;
-  --green: #56b98a;
-  --red: #cf6b47;
-  --blue: #6f9dd4;
+  /* The house colour. Unchanged — it is the thing that makes this site look
+     like itself rather than like every other terminal. */
+  --amber: #e0a83f;
+  --amber-bright: #ffc861;
+  --amber-dim: #8a6a2c;
 
-  --green-wash: #1e2a23;
-  --red-wash: #2a1a16;
-  --amber-wash: #2a2317;
-  --neutral-wash: #1f1c16;
+  /* Up and down. Considerably more saturated than before, because on a candle
+     chart these are read at a glance and in bulk rather than one number at a
+     time. Both were checked against the ground for contrast. */
+  --green: #26d07c;
+  --green-bright: #4ff09b;
+  --green-dim: #1a7a4c;
+  --red: #ff5a52;
+  --red-bright: #ff7d76;
+  --red-dim: #9c3832;
+
+  --blue: #58a6ff;
+  --violet: #b285f5;
+
+  --green-wash: #0e2a1c;
+  --red-wash: #2c1310;
+  --amber-wash: #2a2113;
+  --neutral-wash: #1a1816;
+
+  /* Chart-specific. Kept separate so a candle can be retuned without moving
+     every P&L number on the site. */
+  --candle-up: var(--green);
+  --candle-down: var(--red);
+  --volume-up: #143d29;
+  --volume-down: #3a1a18;
+  --crosshair: #6b655c;
+  --grid: #1c1a18;
 
   --serif: "Instrument Serif", Georgia, serif;
   --sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
@@ -161,5 +189,49 @@ button {
     flex-wrap: wrap;
     align-items: center;
     gap: 10px 16px;
+  }
+}
+
+/*
+ * The live terminal.
+ *
+ * Chart and reasoning sit side by side when there is room. Below 900px there
+ * is not: a 356px panel beside a 375px screen leaves nothing for the chart,
+ * which is the thing people came for. They stack instead, and the reasoning
+ * starts collapsed so the chart is what you land on.
+ */
+.terminal-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.terminal-panel {
+  flex-shrink: 0;
+  border-left: 1px solid var(--rule);
+  background: var(--ground-raised);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: width 140ms ease;
+}
+
+@media (max-width: 900px) {
+  .terminal-body {
+    flex-direction: column;
+    overflow: auto;
+  }
+  .terminal-panel {
+    width: 100% !important;
+    border-left: none;
+    border-top: 1px solid var(--rule);
+    /* Bounded, so an open feed cannot push the chart off the top of a long
+       scroll on the way back to it. */
+    max-height: 55vh;
+  }
+  /* The collapsed strip has no room to be vertical on a phone. */
+  .terminal-panel-spine {
+    display: none !important;
   }
 }

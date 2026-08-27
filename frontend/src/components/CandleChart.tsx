@@ -1,0 +1,365 @@
+/**
+ * A candle chart you can actually use.
+ *
+ * Scroll to zoom around the cursor, drag to pan, crosshair reads out the bar
+ * under the pointer. SVG rather than canvas because at a few hundred visible
+ * bars the DOM keeps up comfortably, and it stays inspectable, themeable and
+ * accessible — the same reasons the rest of the charting here is hand-drawn.
+ *
+ * All the arithmetic lives in lib/candles.ts, which is tested. This file is
+ * geometry to pixels and nothing else.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type Candle, type Viewport,
+  barAt, clampViewport, panBy, priceScale, visible, zoomAt,
+} from "../lib/candles";
+import { price as fmtPrice } from "../lib/format";
+
+export interface TradeMarker {
+  ts: number;
+  price: number;
+  side: "buy" | "sell";
+  agentId: number;
+  agentName: string;
+  colour: string;
+  /** Shown when the marker is clicked. */
+  detail?: unknown;
+}
+
+const PAD = { top: 10, right: 68, bottom: 20, left: 8 };
+/** How much of the height the volume histogram takes. */
+const VOLUME_FRACTION = 0.18;
+
+export function CandleChart({
+  bars,
+  height = 420,
+  markers = [],
+  onMarkerClick,
+  loading = false,
+  emptyMessage = "No bars for this window.",
+}: {
+  bars: Candle[];
+  height?: number;
+  markers?: TradeMarker[];
+  onMarkerClick?: (marker: TradeMarker) => void;
+  loading?: boolean;
+  emptyMessage?: string;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(900);
+  const [view, setView] = useState<Viewport>({ start: 0, count: 120 });
+  const [cursor, setCursor] = useState<{ x: number; y: number; index: number } | null>(null);
+  const drag = useRef<{ x: number; start: number } | null>(null);
+
+  // Follow the container rather than assuming a width: this sits in a panel
+  // that changes size when the reasoning column collapses.
+  useEffect(() => {
+    if (!host.current) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setWidth(Math.max(320, entry.contentRect.width));
+    });
+    observer.observe(host.current);
+    return () => observer.disconnect();
+  }, []);
+
+  // Land on the most recent bars whenever the series changes length
+  // meaningfully — a new symbol or timeframe should show 'now', not wherever
+  // the previous chart happened to be scrolled to.
+  const signature = `${bars.length}:${bars[0]?.ts ?? 0}`;
+  const lastSignature = useRef(signature);
+  useEffect(() => {
+    if (lastSignature.current === signature) return;
+    lastSignature.current = signature;
+    const count = Math.min(bars.length, 140);
+    setView({ start: Math.max(0, bars.length - count), count: Math.max(count, 1) });
+  }, [signature, bars.length]);
+
+  const clamped = clampViewport(view, bars.length);
+  const shown = useMemo(() => visible(bars, clamped), [bars, clamped.start, clamped.count]);
+  const scale = useMemo(() => priceScale(shown), [shown]);
+
+  const plotHeight = height - PAD.top - PAD.bottom;
+  const priceHeight = plotHeight * (1 - VOLUME_FRACTION);
+  const volumeTop = PAD.top + priceHeight + 6;
+  const volumeHeight = plotHeight * VOLUME_FRACTION - 6;
+  const plotWidth = width - PAD.left - PAD.right;
+
+  const slot = shown.length > 0 ? plotWidth / shown.length : plotWidth;
+  const bodyWidth = Math.max(1, Math.min(slot * 0.7, 18));
+
+  const xOf = (i: number) => PAD.left + (i + 0.5) * slot;
+  const yOf = (p: number) =>
+    PAD.top + priceHeight - ((p - scale.min) / (scale.max - scale.min || 1)) * priceHeight;
+
+  const maxVolume = useMemo(() => Math.max(...shown.map((b) => b.v), 1), [shown]);
+
+  // --- interaction ---------------------------------------------------------
+
+  const onWheel = useCallback(
+    (e: React.WheelEvent) => {
+      if (bars.length === 0) return;
+      e.preventDefault();
+      const rect = e.currentTarget.getBoundingClientRect();
+      const fraction = Math.max(0, Math.min(1, (e.clientX - rect.left - PAD.left) / plotWidth));
+      // Trackpads report far smaller deltas than a wheel; normalising by sign
+      // keeps both feeling the same.
+      const factor = e.deltaY > 0 ? 1.15 : 1 / 1.15;
+      setView((v) => zoomAt(v, bars.length, factor, fraction));
+    },
+    [bars.length, plotWidth],
+  );
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (bars.length === 0) return;
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    drag.current = { x: e.clientX, start: clamped.start };
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+
+    if (drag.current) {
+      const movedPixels = e.clientX - drag.current.x;
+      const movedBars = Math.round(-movedPixels / Math.max(slot, 0.5));
+      setView((v) => panBy({ start: drag.current!.start, count: v.count }, bars.length, movedBars));
+      return;
+    }
+
+    const fraction = Math.max(0, Math.min(1, (e.clientX - rect.left - PAD.left) / plotWidth));
+    const index = barAt(clamped, bars.length, fraction);
+    setCursor({ x: e.clientX - rect.left, y: e.clientY - rect.top, index });
+  };
+
+  const endDrag = (e: React.PointerEvent) => {
+    (e.target as Element).releasePointerCapture?.(e.pointerId);
+    drag.current = null;
+  };
+
+  const hovered = cursor && cursor.index >= 0 ? bars[cursor.index] : undefined;
+
+  // Markers are placed by timestamp, so a trade lands on the bar it happened
+  // in rather than on whichever bar shares its index.
+  const placedMarkers = useMemo(() => {
+    if (shown.length === 0) return [];
+    const first = shown[0]!.ts;
+    const last = shown[shown.length - 1]!.ts;
+    const span = last - first || 1;
+    return markers
+      .filter((m) => m.ts >= first && m.ts <= last)
+      .map((m) => ({
+        marker: m,
+        x: PAD.left + ((m.ts - first) / span) * (plotWidth - slot) + slot / 2,
+        y: yOf(m.price),
+      }));
+  }, [markers, shown, plotWidth, slot, scale.min, scale.max]);
+
+  if (bars.length === 0) {
+    return (
+      <div
+        ref={host}
+        style={{
+          height,
+          display: "grid",
+          placeItems: "center",
+          color: "var(--ink-faint)",
+          fontSize: 12.5,
+        }}
+      >
+        {loading ? "Loading bars…" : emptyMessage}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={host} style={{ position: "relative", userSelect: "none" }}>
+      <svg
+        width="100%"
+        height={height}
+        viewBox={`0 0 ${width} ${height}`}
+        onWheel={onWheel}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onPointerLeave={(e) => {
+          endDrag(e);
+          setCursor(null);
+        }}
+        style={{ display: "block", cursor: drag.current ? "grabbing" : "crosshair", touchAction: "none" }}
+        role="img"
+        aria-label={`Price chart, ${shown.length} bars`}
+      >
+        {/* gridlines and the price axis */}
+        {scale.ticks.map((t) => (
+          <g key={t}>
+            <line
+              x1={PAD.left} x2={width - PAD.right} y1={yOf(t)} y2={yOf(t)}
+              stroke="var(--grid)" strokeWidth={1}
+            />
+            <text
+              x={width - PAD.right + 6} y={yOf(t)} dominantBaseline="central"
+              fontFamily="var(--mono)" fontSize={10} fill="var(--ink-faint)"
+            >
+              {fmtPrice(t, tickDecimals(scale.ticks))}
+            </text>
+          </g>
+        ))}
+
+        {/* volume */}
+        {shown.map((b, i) => {
+          const h = Math.max(1, (b.v / maxVolume) * volumeHeight);
+          return (
+            <rect
+              key={`v${b.ts}`}
+              x={xOf(i) - bodyWidth / 2}
+              y={volumeTop + volumeHeight - h}
+              width={bodyWidth}
+              height={h}
+              fill={b.c >= b.o ? "var(--volume-up)" : "var(--volume-down)"}
+            />
+          );
+        })}
+
+        {/* candles */}
+        {shown.map((b, i) => {
+          const up = b.c >= b.o;
+          const colour = up ? "var(--candle-up)" : "var(--candle-down)";
+          const x = xOf(i);
+          const top = yOf(Math.max(b.o, b.c));
+          const bottom = yOf(Math.min(b.o, b.c));
+          return (
+            <g key={b.ts}>
+              <line x1={x} x2={x} y1={yOf(b.h)} y2={yOf(b.l)} stroke={colour} strokeWidth={1} />
+              <rect
+                x={x - bodyWidth / 2}
+                y={top}
+                width={bodyWidth}
+                // A doji has zero body height and would vanish entirely.
+                height={Math.max(1, bottom - top)}
+                fill={colour}
+              />
+            </g>
+          );
+        })}
+
+        {/* agent trades */}
+        {placedMarkers.map(({ marker, x, y }, i) => (
+          <g
+            key={`m${i}`}
+            onClick={() => onMarkerClick?.(marker)}
+            style={{ cursor: onMarkerClick ? "pointer" : "default" }}
+          >
+            <circle cx={x} cy={y} r={7} fill="transparent" />
+            <path
+              d={marker.side === "buy"
+                ? `M ${x} ${y - 5} L ${x + 4.5} ${y + 3} L ${x - 4.5} ${y + 3} Z`
+                : `M ${x} ${y + 5} L ${x + 4.5} ${y - 3} L ${x - 4.5} ${y - 3} Z`}
+              fill={marker.colour}
+              stroke="var(--ground)"
+              strokeWidth={0.75}
+            />
+          </g>
+        ))}
+
+        {/* crosshair */}
+        {cursor && hovered && (
+          <g pointerEvents="none">
+            <line
+              x1={cursor.x} x2={cursor.x} y1={PAD.top} y2={PAD.top + plotHeight}
+              stroke="var(--crosshair)" strokeWidth={1} strokeDasharray="3 3"
+            />
+            <line
+              x1={PAD.left} x2={width - PAD.right} y1={cursor.y} y2={cursor.y}
+              stroke="var(--crosshair)" strokeWidth={1} strokeDasharray="3 3"
+            />
+            <rect
+              x={width - PAD.right + 2}
+              y={cursor.y - 8}
+              width={PAD.right - 4}
+              height={16}
+              fill="var(--amber)"
+              rx={2}
+            />
+            <text
+              x={width - PAD.right + 6} y={cursor.y} dominantBaseline="central"
+              fontFamily="var(--mono)" fontSize={10} fill="var(--ground)"
+            >
+              {fmtPrice(priceAt(cursor.y, scale, PAD.top, priceHeight), tickDecimals(scale.ticks))}
+            </text>
+          </g>
+        )}
+      </svg>
+
+      {cursor && hovered && <Readout bar={hovered} x={cursor.x} width={width} />}
+    </div>
+  );
+}
+
+/** The OHLCV strip that follows the crosshair. */
+function Readout({ bar, x, width }: { bar: Candle; x: number; width: number }) {
+  const up = bar.c >= bar.o;
+  const decimals = bar.c < 10 ? 4 : bar.c < 1000 ? 2 : 2;
+  // Flips to the other side near the right edge so it never runs off.
+  const left = x > width - 260 ? Math.max(8, x - 250) : x + 14;
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left,
+        top: 6,
+        pointerEvents: "none",
+        background: "var(--ground-float)",
+        border: "1px solid var(--rule)",
+        borderRadius: 4,
+        padding: "6px 9px",
+        fontFamily: "var(--mono)",
+        fontSize: 10.5,
+        lineHeight: 1.6,
+        color: "var(--ink-muted)",
+        whiteSpace: "nowrap",
+        boxShadow: "0 4px 14px rgba(0,0,0,0.45)",
+      }}
+    >
+      <div style={{ color: "var(--ink-dim)", marginBottom: 2 }}>
+        {new Date(bar.ts / 1e6).toLocaleString(undefined, {
+          month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+        })}
+      </div>
+      <span style={{ color: "var(--ink-faint)" }}>O</span> {bar.o.toFixed(decimals)}{"  "}
+      <span style={{ color: "var(--ink-faint)" }}>H</span> {bar.h.toFixed(decimals)}{"  "}
+      <span style={{ color: "var(--ink-faint)" }}>L</span> {bar.l.toFixed(decimals)}{"  "}
+      <span style={{ color: "var(--ink-faint)" }}>C</span>{" "}
+      <span style={{ color: up ? "var(--green)" : "var(--red)" }}>{bar.c.toFixed(decimals)}</span>
+      {bar.v > 0 && (
+        <>
+          {"  "}
+          <span style={{ color: "var(--ink-faint)" }}>V</span> {compact(bar.v)}
+        </>
+      )}
+    </div>
+  );
+}
+
+function priceAt(y: number, scale: { min: number; max: number }, top: number, h: number): number {
+  return scale.max - ((y - top) / h) * (scale.max - scale.min);
+}
+
+/** Enough decimals to tell two gridlines apart, and no more. */
+function tickDecimals(ticks: number[]): number {
+  if (ticks.length < 2) return 2;
+  const step = Math.abs(ticks[1]! - ticks[0]!);
+  if (step >= 100) return 0;
+  if (step >= 1) return 2;
+  if (step >= 0.01) return 4;
+  return 6;
+}
+
+function compact(v: number): string {
+  if (v >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
+  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
+  return v.toFixed(2);
+}

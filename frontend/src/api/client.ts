@@ -9,6 +9,8 @@ import type {
   Instrument,
   LeaderboardRow,
   ReasoningEvent,
+  CandleInterval,
+  CandleSet,
   Duel,
   DuelFought,
   DuelReplay,
@@ -132,6 +134,27 @@ export const api = {
   /** Send the arena's own request at a URL and report exactly what came back. */
   testWebhook(url: string, apiKey: string): Promise<WebhookTestResult> {
     return post<WebhookTestResult>("/api/webhooks/test", { url, api_key: apiKey });
+  },
+
+  // --- candles ---------------------------------------------------------------
+
+  /**
+   * OHLCV bars for one symbol.
+   *
+   * `range` is a named window the server understands (1d, 5d, 1mo, 1y, 5y…).
+   * The response says which other resolutions exist for that symbol, so the UI
+   * can offer only the ones that will work rather than failing on the rest.
+   */
+  candles(
+    symbol: string,
+    interval: CandleInterval,
+    range: string,
+    signal?: AbortSignal,
+  ): Promise<CandleSet> {
+    return get<CandleSet>(
+      `/api/candles/${encodeURIComponent(symbol)}?interval=${interval}&range=${range}`,
+      signal,
+    );
   },
 
   // --- duels and the ladder -------------------------------------------------

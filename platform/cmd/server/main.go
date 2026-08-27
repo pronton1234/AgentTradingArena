@@ -171,6 +171,7 @@ func run() error {
 		Store:        st,
 		Queue:        queue,
 		Catalog:      catalog,
+		Candles:      marketdata.NewCandles(catalog),
 		Log:          log,
 		AgentURL:     cfg.AgentServiceURL,
 		CORSOrigins:  cfg.CORSOrigins,
