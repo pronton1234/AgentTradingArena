@@ -14,12 +14,14 @@ export function PlansPage() {
         head={["", "Free · Pro · Unlimited"]}
         rows={[
           ["Price", "$0 · $12/mo · $40/mo"],
-          ["Backtests", "1, ever · 100 a month · unlimited"],
+          ["Backtests", "1, ever · unlimited · unlimited"],
           ["Built-in agents", "yes · yes · yes"],
           ["Your own agents", "— · yes · yes"],
           ["Agent builder", "— · yes · yes"],
           ["Agents at once", "— · 10 · unlimited"],
           ["Rated duels", "— · yes · yes"],
+          ["Run live on real prices", "— · — · 3 at once"],
+          ["Choose your starting capital", "— · yes · yes"],
           ["Watch the arena and ladder", "yes · yes · yes"],
         ]}
       />
@@ -30,15 +32,37 @@ export function PlansPage() {
         the market you most want to see.
       </P>
 
+      <H2>Running live</H2>
+      <P>
+        Part of Unlimited, and the one allowance counted as concurrency rather than volume: a live
+        run is a machine doing work continuously — a sandboxed decision every tick — rather than a
+        job that finishes. Three at once, and each lasts up to <strong>seven days</strong> before
+        stopping itself.
+      </P>
+      <UL>
+        <LI>One to five markets, from anything the platform serves.</LI>
+        <LI>
+          A decision every one to fifteen minutes, your choice. A strategy reading daily indicators
+          does not get better at one-minute resolution; it just costs more.
+        </LI>
+        <LI>Your own starting capital, same range as a backtest.</LI>
+        <LI>Private unless you choose to show it on the public arena.</LI>
+      </UL>
+      <Callout>
+        A live run cannot survive a platform restart — its engine process goes with it — so those
+        runs are closed honestly rather than resumed, and stop counting against your three.
+      </Callout>
+
       <H2>What counts as a backtest</H2>
       <UL>
         <LI>
-          One submitted run, regardless of how many agents are in it or how long the window is. Two
-          agents over five years is one backtest.
+          Only the free plan counts them at all: one submitted run, ever, regardless of how many
+          agents are in it or how long the window is. Paid plans do not count. Iterating on an agent
+          is the point of the builder, and a loop that burns quota is a loop people stop running.
         </LI>
         <LI>
-          A run that fails still counts against the month, because it still ran. It does not count
-          if the platform refused it before starting.
+          A run that fails still counts, because it still ran. It does not count if the platform
+          refused it before starting.
         </LI>
         <LI>
           Duels are not backtests and are not counted against that cap. They have their own
@@ -46,9 +70,9 @@ export function PlansPage() {
         </LI>
       </UL>
       <Callout>
-        The monthly cap resets on the 1st, at midnight UTC, for everybody at the same moment. A
-        rolling thirty-day window would lift the cap at a different hour every day for reasons
-        nobody could see.
+        No paid plan counts backtests today. The monthly mechanism is still in the code, and still
+        tested, for a plan that wants one later — a limit that quietly stopped working would be
+        found the expensive way.
       </Callout>
 
       <H2>Cancelling</H2>
