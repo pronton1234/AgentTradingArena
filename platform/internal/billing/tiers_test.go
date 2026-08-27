@@ -1,6 +1,7 @@
 package billing
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -34,25 +35,30 @@ func TestFreeCannotBacktestItsOwnAgents(t *testing.T) {
 	}
 }
 
-func TestProCountsByMonthAndResets(t *testing.T) {
-	p := PlanFor(Pro)
-	justUnder := Usage{BacktestsThisMonth: p.BacktestsPerMonth - 1, BacktestsEver: 10_000}
-	if r := AllowBacktest(Pro, justUnder, true); r != nil {
-		t.Fatalf("refused at %d of %d: %v", justUnder.BacktestsThisMonth, p.BacktestsPerMonth, r)
+// Paying removes the counting entirely. Iterating on an agent is the point of
+// the builder, and a loop that burns quota is a loop people stop running.
+func TestPayingRemovesTheBacktestCap(t *testing.T) {
+	heavy := Usage{BacktestsThisMonth: 5_000, BacktestsEver: 99_999}
+	for _, tier := range []Tier{Pro, Unlimited} {
+		if r := AllowBacktest(tier, heavy, true); r != nil {
+			t.Errorf("%s was capped after heavy use: %v", tier, r)
+		}
 	}
+}
 
-	atCap := Usage{BacktestsThisMonth: p.BacktestsPerMonth, BacktestsEver: 10_000}
-	r := AllowBacktest(Pro, atCap, true)
-	if r == nil {
-		t.Fatal("allowed a run past the monthly cap")
-	}
-	if r.Upgrade != Unlimited {
-		t.Errorf("pointed at %q, want unlimited", r.Upgrade)
-	}
+// The monthly mechanism is still there for a plan that wants it, even though no
+// current plan sets one. A limit that silently stopped working would be found
+// the expensive way.
+func TestTheMonthlyCapStillWorksWhereAPlanSetsOne(t *testing.T) {
+	capped := Plan{BacktestsPerMonth: 10, BacktestsEver: Unmetered, CanAuthor: true}
+	plans["test-capped"] = capped
+	t.Cleanup(func() { delete(plans, "test-capped") })
 
-	// A lifetime total far past the free allowance must not matter on Pro.
-	if r := AllowBacktest(Pro, Usage{BacktestsEver: 99_999}, true); r != nil {
-		t.Fatalf("a lifetime count leaked into the Pro rules: %v", r)
+	if r := AllowBacktest("test-capped", Usage{BacktestsThisMonth: 9}, true); r != nil {
+		t.Fatalf("refused below the cap: %v", r)
+	}
+	if r := AllowBacktest("test-capped", Usage{BacktestsThisMonth: 10}, true); r == nil {
+		t.Fatal("allowed a run past a cap the plan does set")
 	}
 }
 
@@ -112,7 +118,9 @@ func TestRefusalsAreWrittenForPeople(t *testing.T) {
 	for name, r := range map[string]*Refusal{
 		"free, second run": AllowBacktest(Free, Usage{BacktestsEver: 1}, false),
 		"free, own agent":  AllowBacktest(Free, Usage{}, true),
-		"pro, at cap":      AllowBacktest(Pro, Usage{BacktestsThisMonth: 100}, true),
+		"free, live":       AllowLive(Free, Usage{}),
+		"pro, live":        AllowLive(Pro, Usage{}),
+		"unlimited, live":  AllowLive(Unlimited, Usage{LiveAgents: 3}),
 		"free, authoring":  AllowAuthoring(Free, Usage{}),
 		"free, duel":       AllowDuel(Free),
 	} {
@@ -165,5 +173,72 @@ func TestEveryPlanIsCoherent(t *testing.T) {
 	}
 	if len(Plans()) != len(Order) {
 		t.Error("a plan exists that is not in the display order")
+	}
+}
+
+// Live is a concurrency limit, not a monthly one: the cost is a machine working
+// continuously, not a job that finishes.
+func TestLiveIsUnlimitedOnly(t *testing.T) {
+	for _, tier := range []Tier{Free, Pro} {
+		r := AllowLive(tier, Usage{})
+		if r == nil {
+			t.Errorf("%s reached the live arena", tier)
+			continue
+		}
+		if r.Upgrade != Unlimited {
+			t.Errorf("%s pointed at %q, want unlimited", tier, r.Upgrade)
+		}
+	}
+
+	limit := PlanFor(Unlimited).LiveAgents
+	if limit <= 0 {
+		t.Fatalf("unlimited has %d live slots", limit)
+	}
+	if r := AllowLive(Unlimited, Usage{LiveAgents: limit - 1}); r != nil {
+		t.Errorf("refused below the limit: %v", r)
+	}
+	if r := AllowLive(Unlimited, Usage{LiveAgents: limit}); r == nil {
+		t.Error("allowed one live agent past the limit")
+	}
+}
+
+// Running many at once must not be confused with having run many backtests.
+func TestLiveAndBacktestAllowancesDoNotInterfere(t *testing.T) {
+	busy := Usage{BacktestsThisMonth: 900, BacktestsEver: 900, LiveAgents: 0}
+	if r := AllowLive(Unlimited, busy); r != nil {
+		t.Errorf("backtest history blocked a live slot: %v", r)
+	}
+	if r := AllowBacktest(Unlimited, Usage{LiveAgents: 3}, true); r != nil {
+		t.Errorf("live agents blocked a backtest: %v", r)
+	}
+}
+
+func TestCapitalBounds(t *testing.T) {
+	if got, err := CheckCapital(0); err != nil || got != DefaultCapital {
+		t.Errorf("zero should mean the default: %v %v", got, err)
+	}
+	for _, ok := range []float64{MinCapital, 50_000, DefaultCapital, MaxCapital} {
+		if got, err := CheckCapital(ok); err != nil || got != ok {
+			t.Errorf("$%.0f was refused: %v", ok, err)
+		}
+	}
+	// A silent clamp would let somebody read a $10M result as the answer to a
+	// $100M question.
+	for _, bad := range []float64{-1, 0.5, 999, MaxCapital + 1, 1e12} {
+		if _, err := CheckCapital(bad); err == nil {
+			t.Errorf("$%.0f was accepted", bad)
+		}
+	}
+}
+
+func TestCapitalRefusalSaysTheRange(t *testing.T) {
+	_, err := CheckCapital(1e12)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	for _, want := range []string{"1,000", "10,000,000"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the message does not name %s: %v", want, err)
+		}
 	}
 }

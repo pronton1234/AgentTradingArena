@@ -23,6 +23,7 @@ import type {
   Session,
   WsMessage,
   Billing,
+  BuildTurn,
   EventMarket,
 } from "./types";
 
@@ -262,6 +263,20 @@ export const api = {
   },
 
   /** Compile it, build the graph, and run one decision against the fixture. */
+  /**
+   * Edit an agent from a request in plain English, in conversation.
+   *
+   * The history goes with every call because the service holds no session:
+   * "make it more aggressive" only means something next to what came before.
+   */
+  reviseAgent(code: string, message: string, history: BuildTurn[]): Promise<AuthoredAgent> {
+    return post<AuthoredAgent>("/api/author/revise", {
+      code,
+      message,
+      history: history.map((t) => ({ role: t.role, content: t.content })),
+    });
+  },
+
   validateAgent(code: string): Promise<AuthoredAgent> {
     return post<AuthoredAgent>("/api/author/validate", { code });
   },

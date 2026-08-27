@@ -47,6 +47,10 @@ type Plan struct {
 	Agents int `json:"agents"`
 	// CanDuel gates entering the rated ladder.
 	CanDuel bool `json:"can_duel"`
+	// LiveAgents is how many agents may trade live at once. Live is the
+	// expensive thing on this platform — a sandbox run every tick for days —
+	// so it is the one allowance that is small and deliberate.
+	LiveAgents int `json:"live_agents"`
 
 	// What the pricing card lists. Written out rather than derived from the
 	// numbers above: "100 backtests a month" and "unlimited backtests" are not
@@ -72,6 +76,7 @@ var plans = map[Tier]Plan{
 		CanAuthor:         false,
 		Agents:            0,
 		CanDuel:           false,
+		LiveAgents:        0,
 		Features: []string{
 			"One backtest, ever, on any market",
 			"The five built-in agents",
@@ -84,17 +89,18 @@ var plans = map[Tier]Plan{
 		Name:              "Pro",
 		PriceCents:        1200,
 		Pitch:             "Build agents and test them properly.",
-		BacktestsPerMonth: 100,
+		BacktestsPerMonth: Unmetered,
 		BacktestsEver:     Unmetered,
 		CanAuthor:         true,
 		Agents:            10,
 		CanDuel:           true,
+		LiveAgents:        0,
 		Features: []string{
-			"Describe an agent and get real LangGraph code",
-			"100 backtests a month, any market, up to five years",
+			"Build agents in chat — describe a change, watch the graph redraw",
+			"Unlimited backtests, any market, up to five years",
+			"Choose your own starting capital",
 			"Up to 10 agents at once",
 			"Rated duels and a place on the ladder",
-			"Bring your own model key",
 		},
 	},
 	Unlimited: {
@@ -107,12 +113,13 @@ var plans = map[Tier]Plan{
 		CanAuthor:         true,
 		Agents:            Unmetered,
 		CanDuel:           true,
+		LiveAgents:        3,
 		Features: []string{
 			"Everything in Pro",
-			"Unlimited backtests",
+			"Run 3 agents live on real prices, with paper money",
+			"Pick your markets, your capital and how often it thinks",
 			"Unlimited agents",
-			"Priority in the sandbox queue",
-			"Eligible for promotion into the live arena",
+			"Eligible for promotion into the public arena",
 		},
 	},
 }
@@ -152,6 +159,8 @@ type Usage struct {
 	BacktestsThisMonth int `json:"backtests_this_month"`
 	BacktestsEver      int `json:"backtests_ever"`
 	Agents             int `json:"agents"`
+	// How many of this account's agents are trading live right now.
+	LiveAgents int `json:"live_agents"`
 }
 
 // Refusal explains why something is not allowed, in words meant for the person
@@ -218,6 +227,31 @@ func AllowAuthoring(t Tier, u Usage) *Refusal {
 	return nil
 }
 
+// AllowLive reports whether another agent may be sent to trade live.
+//
+// Live is the one allowance measured against what is running now rather than
+// what has been done this month: it is a concurrency limit, because the cost is
+// a machine doing work continuously rather than a job that finishes.
+func AllowLive(t Tier, u Usage) *Refusal {
+	p := PlanFor(t)
+	if p.LiveAgents == 0 {
+		return &Refusal{
+			Reason: "Running an agent live on real prices is part of Unlimited. " +
+				"Backtesting against history is included in Pro.",
+			Upgrade: Unlimited,
+		}
+	}
+	if p.LiveAgents != Unmetered && u.LiveAgents >= p.LiveAgents {
+		return &Refusal{
+			Reason: fmt.Sprintf(
+				"You already have %s trading live, which is the limit. Stop one to start another.",
+				plural(u.LiveAgents, "agent", "agents")),
+			Upgrade: Unlimited,
+		}
+	}
+	return nil
+}
+
 // AllowDuel reports whether the rated ladder is available.
 func AllowDuel(t Tier) *Refusal {
 	if !PlanFor(t).CanDuel {
@@ -244,4 +278,50 @@ func plural(n int, one, many string) string {
 		return fmt.Sprintf("%d %s", n, one)
 	}
 	return fmt.Sprintf("%d %s", n, many)
+}
+
+// --- starting capital ------------------------------------------------------
+
+const (
+	// MinCapital: below about a thousand dollars a strategy spends its life
+	// unable to afford one share of anything, and the result says more about
+	// lot sizes than about the strategy.
+	MinCapital = 1_000.0
+	// MaxCapital: market impact grows with size, so past a few million a
+	// retail strategy is really being tested on how much slippage it can eat.
+	// Above this the number stops meaning anything.
+	MaxCapital = 10_000_000.0
+	// DefaultCapital is what a run uses when nobody says otherwise.
+	DefaultCapital = 100_000.0
+)
+
+// CheckCapital validates a starting balance, returning the amount to use.
+//
+// A silent clamp would be worse than an error here: somebody who typed
+// 100000000 and got a $10M run would read the result as if it answered the
+// question they asked.
+func CheckCapital(amount float64) (float64, error) {
+	if amount == 0 {
+		return DefaultCapital, nil
+	}
+	if amount < MinCapital || amount > MaxCapital {
+		return 0, fmt.Errorf(
+			"starting capital must be between $%s and $%s — below that, fills are decided by "+
+				"lot sizes rather than by the strategy; above it, market impact is",
+			commas(MinCapital), commas(MaxCapital))
+	}
+	return amount, nil
+}
+
+// commas renders a whole-dollar amount readably.
+func commas(v float64) string {
+	s := fmt.Sprintf("%.0f", v)
+	var out []byte
+	for i, c := range []byte(s) {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			out = append(out, ',')
+		}
+		out = append(out, c)
+	}
+	return string(out)
 }

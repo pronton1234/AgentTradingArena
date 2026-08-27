@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pronton1234/agent-trading-arena/platform/internal/billing"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/engineproc"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/model"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/store"
@@ -162,9 +163,13 @@ func (q *Queue) Submit(ctx context.Context, req Request) (*model.Session, error)
 	if len(req.Agents) > 12 {
 		return nil, fmt.Errorf("at most 12 agents per backtest, got %d", len(req.Agents))
 	}
-	if req.StartingCash <= 0 {
-		req.StartingCash = 100_000
+	// Bounds rather than a silent default: somebody who asked for an amount
+	// outside the range should be told, not quietly given a different run.
+	cash, err := billing.CheckCapital(req.StartingCash)
+	if err != nil {
+		return nil, err
 	}
+	req.StartingCash = cash
 	if req.Interval == "" {
 		req.Interval = "1d"
 	}

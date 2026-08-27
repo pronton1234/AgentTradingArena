@@ -15,13 +15,9 @@ import { CodeEditor } from "../components/CodeEditor";
 import { GraphLegend, GraphView } from "../components/GraphView";
 import { ApiError, api } from "../api/client";
 import { UpgradePrompt } from "../components/UpgradePrompt";
-import type { AgentVersion, AuthoredAgent, SavedAgent } from "../api/types";
+import { BuildChat } from "../components/BuildChat";
+import type { AgentVersion, AuthoredAgent, BuildTurn, SavedAgent } from "../api/types";
 
-const EXAMPLES = [
-  "Buy a breakout: when price closes above its 20-bar high on rising volume, take a position sized to a fifth of the account. Sell when it falls back below the 10-bar average.",
-  "Work out whether the market is calm or wild by comparing recent volatility to its own average. Buy dips in calm markets. In wild markets, stand aside and say so.",
-  "Trade the spread. Quote both sides around the mid, skewed away from whichever side I am already long, and pull the quotes entirely if the spread is wider than usual.",
-];
 
 /**
  * A minimal agent, for someone who would rather write it than describe it.
@@ -87,7 +83,6 @@ export function Author({
   onSignIn: () => void;
   onSeePlans: () => void;
 }) {
-  const [description, setDescription] = useState("");
   const [code, setCode] = useState("");
   const [result, setResult] = useState<AuthoredAgent | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
@@ -95,36 +90,72 @@ export function Author({
   const [versions, setVersions] = useState<AgentVersion[]>([]);
   const [name, setName] = useState("");
   const [paywall, setPaywall] = useState<ApiError | null>(null);
+  // The conversation. Held here rather than in the chat component because the
+  // code and the transcript are two views of the same thing: a turn is only
+  // real once the edit it asked for has been applied.
+  const [turns, setTurns] = useState<BuildTurn[]>([]);
 
   // Validation is only meaningful for the code as it stands now. A response
   // that arrives after the user has typed on is stale, and showing its error
   // next to different code is worse than showing nothing.
   const validationSeq = useRef(0);
+  // The last code this page put into the editor itself, to tell our own writes
+  // apart from somebody typing. See editCode.
+  const applied = useRef("");
 
   const busy =
     status.kind === "generating" || status.kind === "validating" || status.kind === "saving";
 
-  const generate = async () => {
-    if (!description.trim() || busy) return;
+  /**
+   * One message in the builder conversation.
+   *
+   * The first writes the agent; every one after edits it. Routing both through
+   * here keeps the transcript and the code in step — there is no path where a
+   * message is recorded but the edit did not happen, or the reverse.
+   */
+  const send = async (message: string) => {
+    if (busy) return;
+    const history = turns;
+    setTurns((prev) => [...prev, { role: "user", content: message }]);
     setStatus({ kind: "generating" });
     setResult(null);
     setPaywall(null);
+
     try {
-      const generated = await api.generateAgent(description.trim());
-      setCode(generated.code);
-      setResult(generated);
+      const editing = code.trim().length > 0;
+      const next = editing
+        ? await api.reviseAgent(code, message, history)
+        : await api.generateAgent(message);
+
+      applied.current = next.code;
+      setCode(next.code);
+      setResult(next);
       setStatus({ kind: "idle" });
-      if (!name && generated.summary) setName(suggestName(generated.summary));
+      if (!name && next.summary) setName(suggestName(next.summary));
+      setTurns((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content:
+            next.said ||
+            (editing ? "Updated the agent." : next.summary || "Wrote the agent."),
+          ok: next.ok,
+        },
+      ]);
     } catch (err) {
-      // "Your plan does not include this" is an offer, not a failure. It gets
-      // its own presentation rather than the red text reserved for code that
-      // would not compile.
+      // The failure belongs in the conversation, not only in a banner: it is
+      // an answer to what was just asked, and it should stay there when the
+      // next thing is tried.
       if (err instanceof ApiError && err.isPaywall) {
         setPaywall(err);
         setStatus({ kind: "idle" });
       } else {
-        setStatus({ kind: "error", message: message(err) });
+        setStatus({ kind: "error", message: errorText(err) });
       }
+      setTurns((prev) => [
+        ...prev,
+        { role: "assistant", content: errorText(err), ok: false, failed: true },
+      ]);
     }
   };
 
@@ -139,7 +170,7 @@ export function Author({
       setStatus({ kind: "idle" });
     } catch (err) {
       if (seq !== validationSeq.current) return;
-      setStatus({ kind: "error", message: message(err) });
+      setStatus({ kind: "error", message: errorText(err) });
     }
   }, []);
 
@@ -169,7 +200,8 @@ export function Author({
         const created = await api.saveNewAgent({
           name: agentName,
           code,
-          description: description.trim(),
+          // What this agent was asked to be, in the owner's words.
+          description: turns.filter((t) => t.role === "user").map((t) => t.content).join("\n\n"),
           summary: result?.summary,
           graph,
         });
@@ -178,7 +210,7 @@ export function Author({
         setStatus({ kind: "saved", name: created.agent.name });
       }
     } catch (err) {
-      setStatus({ kind: "error", message: message(err) });
+      setStatus({ kind: "error", message: errorText(err) });
     }
   };
 
@@ -186,18 +218,30 @@ export function Author({
     if (!agent) return;
     try {
       const restored = await api.restoreAgentVersion(agent.id, version);
+      applied.current = restored.code ?? "";
       setCode(restored.code ?? "");
       setVersions(await api.agentVersions(agent.id));
       void validate(restored.code ?? "");
     } catch (err) {
-      setStatus({ kind: "error", message: message(err) });
+      setStatus({ kind: "error", message: errorText(err) });
     }
   };
 
   // Clear a stale verdict the moment the code changes, so a green tick never
   // sits beside code that has not been run.
+  /**
+   * A person typing in the editor invalidates the last validation — the graph
+   * and the sample decision describe code that no longer exists.
+   *
+   * Replacing the document ourselves after a revision does not: that result is
+   * the one that describes the new code. The editor cannot tell the two apart
+   * and fires onChange for both, so we remember what we put there and ignore
+   * the echo. Without this, every revision drew its own graph and then
+   * immediately erased it.
+   */
   const editCode = (next: string) => {
     setCode(next);
+    if (next === applied.current) return;
     if (result) setResult(null);
     if (status.kind === "saved" || status.kind === "error") setStatus({ kind: "idle" });
   };
@@ -207,21 +251,40 @@ export function Author({
       <div style={{ maxWidth: 1240, margin: "0 auto", padding: "28px 26px 60px" }}>
         <Header />
 
-        <Prompt
-          value={description}
-          onChange={setDescription}
-          onSubmit={generate}
-          onStartBlank={
-            code
-              ? undefined
-              : () => {
-                  setCode(STARTER);
-                  void validate(STARTER);
-                }
-          }
-          busy={status.kind === "generating"}
-          disabled={busy}
-        />
+        {/* The conversation replaces the one-shot prompt box. Building an
+            agent is a series of decisions, and a single text field could only
+            ever capture the first one. */}
+        <div
+          style={{
+            height: 340,
+            margin: "0 0 18px",
+            border: "1px solid var(--rule-soft)",
+            borderRadius: 9,
+            background: "var(--ground-raised)",
+            overflow: "hidden",
+          }}
+        >
+          <BuildChat
+            turns={turns}
+            busy={status.kind === "generating"}
+            hasAgent={code.trim().length > 0}
+            disabled={busy && status.kind !== "generating"}
+            onSend={send}
+          />
+        </div>
+
+        {turns.length === 0 && !code && (
+          <button
+            onClick={() => {
+              applied.current = STARTER;
+              setCode(STARTER);
+              void validate(STARTER);
+            }}
+            style={{ fontSize: 12, color: "var(--ink-dim)", marginBottom: 16 }}
+          >
+            or start from a working example and edit it yourself &rarr;
+          </button>
+        )}
 
         {paywall && (
           <UpgradePrompt
@@ -284,116 +347,6 @@ function Header() {
   );
 }
 
-function Prompt({
-  value,
-  onChange,
-  onSubmit,
-  onStartBlank,
-  busy,
-  disabled,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  onSubmit: () => void;
-  onStartBlank?: () => void;
-  busy: boolean;
-  disabled: boolean;
-}) {
-  return (
-    <div style={{ marginBottom: 22 }}>
-      <textarea
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          // Enter makes a new line; the shortcut needs a modifier or a
-          // multi-sentence description becomes a submission race.
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            onSubmit();
-          }
-        }}
-        placeholder="When price closes above its 20-bar high on rising volume, buy…"
-        rows={3}
-        spellCheck={false}
-        style={{
-          width: "100%",
-          resize: "vertical",
-          background: "var(--ground-inset)",
-          border: "1px solid var(--rule)",
-          borderRadius: 6,
-          padding: "12px 14px",
-          color: "var(--ink)",
-          font: "inherit",
-          fontSize: 14,
-          lineHeight: 1.5,
-        }}
-      />
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 14,
-          marginTop: 10,
-          flexWrap: "wrap",
-        }}
-      >
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
-          <span className="label" style={{ color: "var(--ink-faint)", alignSelf: "center" }}>
-            try
-          </span>
-          {EXAMPLES.map((example, i) => (
-            <button
-              key={i}
-              onClick={() => onChange(example)}
-              disabled={disabled}
-              style={{
-                fontSize: 11.5,
-                color: "var(--ink-dim)",
-                border: "1px solid var(--rule)",
-                borderRadius: 20,
-                padding: "4px 11px",
-                maxWidth: 220,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {example.split(/[.:]/)[0]}
-            </button>
-          ))}
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          {onStartBlank && (
-            <button
-              onClick={onStartBlank}
-              disabled={disabled}
-              style={{ fontSize: 12, color: "var(--ink-dim)", whiteSpace: "nowrap" }}
-            >
-              or write it yourself
-            </button>
-          )}
-          <button
-            onClick={onSubmit}
-            disabled={disabled || !value.trim()}
-            style={{
-              background: value.trim() ? "var(--amber)" : "var(--ground-inset)",
-              color: value.trim() ? "var(--ground)" : "var(--ink-faint)",
-              border: "none",
-              borderRadius: 5,
-              padding: "8px 18px",
-              fontSize: 13,
-              fontWeight: 500,
-              whiteSpace: "nowrap",
-            }}
-          >
-            {busy ? "Writing…" : "Write it"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 function Workbench({
   code,
@@ -807,6 +760,6 @@ export function suggestName(summary: string): string {
   return words.join("-").toLowerCase();
 }
 
-function message(err: unknown): string {
+function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }

@@ -234,6 +234,156 @@ def generate(description: str, model: str = "claude-opus-5") -> str:
     return code
 
 
+REVISE_PROMPT = f"""You are editing a trading agent for the Agent Trading Arena, \
+in conversation with the person who owns it.
+
+You are given the agent's current code and what they want changed. Return the \
+complete revised module.
+
+## How to edit
+
+**Change what they asked for and nothing else.** Their earlier decisions are \
+decisions, not defaults waiting to be improved. If they ask for a stop loss, \
+add a stop loss — do not also retune the entry threshold, rename their nodes, \
+reorder the graph or "clean up" their code. Somebody who finds unrequested \
+changes stops trusting the editor and goes back to writing it by hand.
+
+If what they ask for genuinely requires touching something else — a new exit \
+path needs a new node and an edge to reach it — do that, and say so in your \
+summary.
+
+If the request is ambiguous enough that two reasonable edits differ, make the \
+smaller one and say what you assumed.
+
+## Hard requirements, unchanged
+
+1. Import only from `arena_agents.sdk`. No other imports at all.
+2. `build()` returns a compiled graph.
+3. Every node takes `AgentState` and returns `AgentState`.
+4. Set `actions`. Use `hold()` for doing nothing.
+5. Call `say(state, thesis, explanation, confidence)` on every path, in plain \
+English.
+6. Size with `size_for(state, symbol, fraction)` and check it is above zero.
+7. Indicators return None before enough history exists. None is not zero.
+
+## The SDK
+
+Reading: `symbols(state)`, `is_open(state, sym)`, `can_short(state, sym)`, \
+`quote(state, sym)`, `technicals(state, sym)`, `history(state, sym, bars)`, \
+`book(state, sym, depth)`, `position(state, sym)`, `portfolio(state)`, \
+`limits(state)`, `open_orders(state)`, `notes(state)`.
+
+Acting: `buy(sym, qty)`, `sell(sym, qty)`, `limit_buy(sym, qty, price)`, \
+`limit_sell(sym, qty, price)`, `close_position(state, sym)`, `cancel(order_id)`, \
+`hold()`, `note(text, tag)`.
+
+Sizing and speech: `size_for(state, sym, fraction)`, `say(...)`.
+
+Judgment: `ask_model(state, prompt)` returns a string, or "" when no model is \
+available — always handle the empty case.
+
+`technicals` keys: last, sma_fast, sma_slow, ema_fast, ema_slow, rsi, atr, \
+zscore, realized_vol, momentum, bollinger_upper, bollinger_lower, trend_strength.
+
+## Output
+
+Return a JSON object and nothing else:
+
+{{"summary": "one or two sentences, plain English, saying what you changed and \
+why — what the owner would want to read in a changelog", "code": "the complete \
+revised module"}}
+
+The code must be the whole file, not a diff or a fragment.
+"""
+
+
+@dataclass
+class RevisedAgent:
+    """A revision, plus the sentence explaining it."""
+
+    code: str
+    summary: str
+
+
+def revise(code: str, request: str, history: list[dict] | None = None,
+           model: str = "claude-opus-5") -> RevisedAgent:
+    """Edit an existing agent in place, given what the owner asked for.
+
+    `history` is the conversation so far, oldest first, as
+    ``{"role": "user"|"assistant", "content": str}``. It is what makes this a
+    conversation rather than a series of unrelated edits: "make it more
+    aggressive" only means something next to what came before.
+    """
+    request = (request or "").strip()
+    if not request:
+        raise ValueError("say what you want changed")
+    if not (code or "").strip():
+        raise ValueError("there is no agent to edit yet")
+    if not available():
+        raise RuntimeError("no model is configured, so agents cannot be edited here")
+
+    chat = get_model(model, max_tokens=GENERATION_MAX_TOKENS)
+    if chat is None:
+        raise RuntimeError("no model is configured, so agents cannot be edited here")
+
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+    messages = [SystemMessage(content=REVISE_PROMPT)]
+    # Only the conversation, not the code at every turn: replaying a 200-line
+    # module once per exchange would fill the window with stale copies of a file
+    # that is about to be replaced anyway.
+    for turn in (history or [])[-12:]:
+        role = turn.get("role")
+        content = (turn.get("content") or "").strip()
+        if not content:
+            continue
+        if role == "assistant":
+            messages.append(AIMessage(content=content))
+        else:
+            messages.append(HumanMessage(content=content))
+
+    messages.append(HumanMessage(
+        content=f"Here is the agent as it stands:\n\n```python\n{code}\n```\n\n"
+                f"Change requested:\n\n{request}"))
+
+    reply = chat.invoke(messages)
+    content = reply.content
+    if isinstance(content, list):
+        content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+    raw = strip_fences(str(content)).strip()
+
+    if _truncated(reply):
+        raise RuntimeError(
+            "the edit was cut off before it finished — ask for a smaller change"
+        )
+
+    revised, summary = _parse_revision(raw)
+    if not revised.strip():
+        raise RuntimeError("the editor returned nothing to save")
+    return RevisedAgent(code=revised, summary=summary)
+
+
+def _parse_revision(raw: str) -> tuple[str, str]:
+    """Read the model's JSON reply, tolerating a model that ignored the format.
+
+    A revision that arrives as bare Python is still a usable revision; refusing
+    it because the wrapper was missing would throw away work the owner is
+    waiting for.
+    """
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict) and "code" in parsed:
+            return str(parsed["code"]), str(parsed.get("summary", "")).strip()
+    except (json.JSONDecodeError, TypeError, ValueError):
+        pass
+
+    # Not JSON. If it looks like a module, take it and say so plainly rather
+    # than inventing a summary the model did not write.
+    if "def build(" in raw:
+        return strip_fences(raw), ""
+    raise RuntimeError("the editor's reply could not be read as a revision")
+
+
 # The validator runs in a separate interpreter. Generated code is only as
 # trustworthy as the prompt that produced it, and importing it into the service
 # that serves every other agent would be an obvious mistake.

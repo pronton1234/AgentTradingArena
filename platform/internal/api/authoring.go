@@ -29,6 +29,7 @@ func (s *Server) registerAuthoringRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/author/generate", s.authorGenerate)
 	mux.HandleFunc("POST /api/author/validate", s.authorValidate)
 	mux.HandleFunc("POST /api/author/graph", s.authorGraph)
+	mux.HandleFunc("POST /api/author/revise", s.authorRevise)
 
 	// Saving and history need an account. Anonymous visitors can generate and
 	// validate all they like — that is the demo — but nothing is stored under
@@ -114,6 +115,17 @@ func (s *Server) allowAuthoring(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+// authorRevise edits an existing agent from a request in plain English.
+//
+// Behind the same gate as generation: it is the same model call, and the
+// conversation is the product rather than a convenience on top of it.
+func (s *Server) authorRevise(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAuthoring(w, r) {
+		return
+	}
+	s.proxyToAgents(w, r, "/author/revise")
 }
 
 func (s *Server) authorValidate(w http.ResponseWriter, r *http.Request) {

@@ -70,6 +70,9 @@ export function Backtests({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [paywall, setPaywall] = useState<ApiError | null>(null);
+  // Starting capital, as typed. Kept as a string so the field can be empty
+  // mid-edit without snapping back to a number the moment somebody clears it.
+  const [capital, setCapital] = useState("100000");
 
   useSearchHotkey(() => setSearchOpen(true));
 
@@ -174,7 +177,7 @@ export function Backtests({
         interval: spec.interval,
         from: from.toISOString().slice(0, 10),
         to: to.toISOString().slice(0, 10),
-        starting_cash: 100_000,
+        starting_cash: Number(capital) || 0,
         agents,
         // The deterministic core, not a model call per bar: a five-year daily
         // run is over a thousand decisions per agent, and metering that
@@ -312,7 +315,59 @@ export function Backtests({
           </p>
         </Step>
 
-        <Step n={3} title="Over how long">
+        <Step n={3} title="Starting with">
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "7px 11px",
+                borderRadius: 6,
+                border: "1px solid var(--rule)",
+                background: "var(--ground-inset)",
+              }}
+            >
+              <span style={{ color: "var(--ink-faint)", fontSize: 14 }}>$</span>
+              <input
+                value={capital}
+                onChange={(e) => setCapital(e.target.value.replace(/[^0-9]/g, ""))}
+                inputMode="numeric"
+                aria-label="Starting capital"
+                style={{
+                  width: 96,
+                  background: "transparent",
+                  border: "none",
+                  color: "var(--ink)",
+                  fontFamily: "var(--mono)",
+                  fontSize: 14,
+                }}
+              />
+            </div>
+            {[10_000, 100_000, 1_000_000].map((v) => (
+              <button
+                key={v}
+                onClick={() => setCapital(String(v))}
+                style={{
+                  fontFamily: "var(--mono)",
+                  fontSize: 11.5,
+                  padding: "5px 10px",
+                  borderRadius: 5,
+                  color: Number(capital) === v ? "var(--ground)" : "var(--ink-dim)",
+                  background: Number(capital) === v ? "var(--amber)" : "var(--ground-raised)",
+                }}
+              >
+                {v >= 1_000_000 ? `${v / 1_000_000}M` : `${v / 1_000}k`}
+              </button>
+            ))}
+          </div>
+          <p style={{ margin: "8px 0 0", fontSize: 11.5, color: "var(--ink-faint)" }}>
+            Between $1,000 and $10,000,000. Size matters here: market impact grows with the order,
+            so the same strategy does not scale linearly.
+          </p>
+        </Step>
+
+        <Step n={4} title="Over how long">
           <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
             {PERIODS.map((p) => (
               <button

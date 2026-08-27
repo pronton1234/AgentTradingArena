@@ -297,10 +297,25 @@ export interface GraphEdge {
  * `ok` false is a normal, expected outcome — the editor renders `error` beside
  * the code so the author can fix it. It is not a transport failure.
  */
+/** One exchange in the builder conversation. */
+export interface BuildTurn {
+  role: "user" | "assistant";
+  content: string;
+  /**
+   * Whether the code this turn produced actually ran. A turn can explain a
+   * change clearly and still leave the module broken, and the conversation
+   * should show both.
+   */
+  ok?: boolean;
+  failed?: boolean;
+}
+
 export interface AuthoredAgent {
   code: string;
   ok: boolean;
   error: string;
+  /** What the editor says it changed. Only on a revision. */
+  said?: string;
   nodes: string[];
   edges: GraphEdge[];
   /** The decision the code produced against the shared fixture bundle. */
