@@ -145,6 +145,13 @@ func run() error {
 			"agents will not be able to call a model")
 	}
 
+	// The reference agents exist whether or not a live session is running: the
+	// ladder shows them as its rungs and the landing page names them.
+	if err := arena.EnsureBenchmarks(ctx, st); err != nil {
+		log.Error("could not register the reference agents", "err", err)
+		return err
+	}
+
 	// The ladder. Duels need the engine to run them; without one they are
 	// simply unavailable rather than half-working.
 	var duels *duel.Service

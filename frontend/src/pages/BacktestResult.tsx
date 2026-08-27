@@ -123,7 +123,8 @@ export function BacktestResult({ id, onBack }: Props) {
           <div className="serif" style={{ fontSize: 27 }}>
             {result.symbols.join(" · ")}{" "}
             <span style={{ color: "var(--ink-faint)", fontStyle: "italic" }}>
-              — {result.agents.length} agents against buy-and-hold
+              — {result.agents.length} {result.agents.length === 1 ? "agent" : "agents"} against
+              buy-and-hold
             </span>
           </div>
           <div className="num" style={{ fontSize: 11, color: "var(--ink-label)", marginTop: 6 }}>
@@ -166,7 +167,7 @@ export function BacktestResult({ id, onBack }: Props) {
         />
         <MetricTile
           label="beat holding"
-          detail={`of ${result.agents.length} agents`}
+          detail={`of ${result.agents.length} ${result.agents.length === 1 ? "agent" : "agents"}`}
           value={String(beat.length)}
           color={beat.length > 0 ? "var(--green)" : "var(--red)"}
         />
@@ -340,7 +341,9 @@ function Verdict({ result, ranked }: { result: Result; ranked: AgentResult[] }) 
     headline = `${beat[0]!.agent_name} beat holding — ${percent(beat[0]!.metrics.total_return, 1, true)} against ${percent(baseline, 1, true)}.`;
     tone = "var(--green)";
   } else {
-    headline = `${beat.length} of ${result.agents.length} agents beat holding's ${percent(baseline, 1, true)}.`;
+    headline = `${beat.length} of ${result.agents.length} ${
+      result.agents.length === 1 ? "agent" : "agents"
+    } beat holding's ${percent(baseline, 1, true)}.`;
     tone = "var(--green)";
   }
 

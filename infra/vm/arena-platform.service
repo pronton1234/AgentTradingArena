@@ -1,0 +1,28 @@
+[Unit]
+Description=Agent Trading Arena — platform
+After=network-online.target arena-agents.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arena
+Group=arena
+WorkingDirectory=/opt/arena
+EnvironmentFile=/etc/arena/platform.env
+ExecStart=/opt/arena/bin/arena-server
+Restart=always
+RestartSec=5
+
+# The database and the fetched market data live here, on the persistent disk.
+# Everything else the service can touch is read-only.
+ReadWritePaths=/var/lib/arena
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+# The engine is a subprocess and can be memory-hungry on a long backtest.
+MemoryMax=3G
+
+[Install]
+WantedBy=multi-user.target

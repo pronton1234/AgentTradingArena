@@ -89,13 +89,16 @@ func Load() (Config, error) {
 	root := repoRoot()
 
 	c := Config{
-		Addr:            env("ARENA_ADDR", ":8080"),
-		CORSOrigins:     splitList(env("ARENA_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")),
-		DatabaseURL:     env("ARENA_DATABASE_URL", "sqlite://"+filepath.Join(root, "data", "arena.db")),
-		EnginePath:      env("ARENA_ENGINE_PATH", filepath.Join(root, "engine", "target", "release", "arena-engine")),
-		DataDir:         env("ARENA_DATA_DIR", filepath.Join(root, "data")),
-		FrontendDir:     env("ARENA_FRONTEND_DIR", filepath.Join(root, "frontend", "dist")),
-		RepoRoot:        root,
+		Addr:        env("ARENA_ADDR", ":8080"),
+		CORSOrigins: splitList(env("ARENA_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")),
+		DatabaseURL: env("ARENA_DATABASE_URL", "sqlite://"+filepath.Join(root, "data", "arena.db")),
+		EnginePath:  env("ARENA_ENGINE_PATH", filepath.Join(root, "engine", "target", "release", "arena-engine")),
+		DataDir:     env("ARENA_DATA_DIR", filepath.Join(root, "data")),
+		FrontendDir: env("ARENA_FRONTEND_DIR", filepath.Join(root, "frontend", "dist")),
+		// Explicit in a deployment, where the source tree is not laid out the
+		// way repoRoot() infers from — it looks for engine/Cargo.toml, and a
+		// deployed machine has the built binary without the Rust sources.
+		RepoRoot:        env("ARENA_REPO_ROOT", root),
 		SelfURL:         env("ARENA_SELF_URL", "http://127.0.0.1"+env("ARENA_ADDR", ":8080")),
 		AgentServiceURL: env("ARENA_AGENT_URL", "http://127.0.0.1:8100"),
 		AgentTimeout:    envDuration("ARENA_AGENT_TIMEOUT", 20*time.Second),

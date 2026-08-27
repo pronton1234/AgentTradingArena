@@ -1,0 +1,41 @@
+# TLS and the front door.
+#
+# Caddy gets a Let's Encrypt certificate for the domain on first boot and
+# renews it without being asked, which is the whole reason it is here rather
+# than nginx: a certificate that quietly expires in ninety days is the classic
+# way a side project goes dark.
+#
+# {$ARENA_DOMAIN} comes from /etc/arena/caddy.env.
+
+{$ARENA_DOMAIN}, www.{$ARENA_DOMAIN} {
+	encode zstd gzip
+
+	# The platform serves the API, the WebSocket and the built dashboard from
+	# one origin, so there is nothing to route by path.
+	reverse_proxy 127.0.0.1:8080 {
+		# The live arena pushes a frame every 30 seconds and can be quiet in
+		# between; the default 60-second read timeout would close the socket
+		# under it.
+		transport http {
+			read_timeout 3600s
+			write_timeout 3600s
+		}
+	}
+
+	header {
+		# Six months, and only after the site is known good on TLS — a
+		# too-eager preload is very hard to undo.
+		Strict-Transport-Security "max-age=15768000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# The dashboard is self-contained: its own scripts, its own styles, its
+		# own socket. Google Fonts is the one exception.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' wss: https:; frame-ancestors 'none'; base-uri 'self'"
+		-Server
+	}
+
+	log {
+		output file /var/log/caddy/arena.log
+		format json
+	}
+}

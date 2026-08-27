@@ -1,0 +1,23 @@
+[Unit]
+Description=Agent Trading Arena — LangGraph agent service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arena
+Group=arena
+WorkingDirectory=/opt/arena/agents
+EnvironmentFile=/etc/arena/agents.env
+ExecStart=/opt/arena/agents/.venv/bin/python -m uvicorn arena_agents.server:app --host 127.0.0.1 --port 8100
+Restart=always
+RestartSec=5
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target

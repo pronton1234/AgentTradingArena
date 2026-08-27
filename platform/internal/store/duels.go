@@ -56,6 +56,10 @@ func (s *SQLite) PutRating(ctx context.Context, r elo.Rating) error {
 }
 
 // Leaderboard returns one market's ladder, best first.
+//
+// Benchmarks appear even before anyone has played them. They are the rungs a
+// newcomer is measuring against, and an empty board on a new deployment tells
+// a visitor nothing about what the numbers mean.
 func (s *SQLite) Leaderboard(ctx context.Context, market elo.Market, limit int) ([]model.LadderEntry, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -64,7 +68,7 @@ func (s *SQLite) Leaderboard(ctx context.Context, market elo.Market, limit int) 
 		`SELECT r.agent_id, a.name, a.kind, a.owner_label,
 		        r.rating, r.games, r.wins, r.losses, r.draws, r.fixed
 		 FROM ratings r JOIN agents a ON a.id = r.agent_id
-		 WHERE r.market = ? AND r.games > 0
+		 WHERE r.market = ? AND (r.games > 0 OR r.fixed = 1)
 		 ORDER BY r.rating DESC, r.games DESC
 		 LIMIT ?`, market, limit)
 	if err != nil {

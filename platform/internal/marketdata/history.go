@@ -2,6 +2,7 @@ package marketdata
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -29,6 +30,9 @@ type History struct {
 	Log     *slog.Logger
 	// How long a cached file is considered fresh.
 	MaxAge time.Duration
+	// Where daily equity bars come from. Empty means Yahoo. Overridable so a
+	// test can point it at a stub rather than the internet.
+	EquityHistoryURL string
 
 	mu       sync.Mutex
 	inflight map[string]*sync.Once
@@ -114,7 +118,13 @@ func (h *History) fetchCrypto(ctx context.Context, symbol, interval, dest string
 	return h.download(ctx, url, dest, "open")
 }
 
-// Stooq publishes free daily equity bars with no key.
+// fetchEquity pulls daily bars from Yahoo's chart endpoint.
+//
+// Stooq used to serve this as a CSV with no key, and the code did. It now
+// answers with a JavaScript proof-of-work challenge instead — so every equity
+// backtest failed, and the failure looked like a broken symbol rather than a
+// dead source. Yahoo returns JSON, which is why this converts rather than
+// downloading.
 func (h *History) fetchEquity(ctx context.Context, symbol, interval, dest string) error {
 	if interval != "1d" {
 		// Free intraday equity history needs a keyed provider. Saying so beats
@@ -123,8 +133,102 @@ func (h *History) fetchEquity(ctx context.Context, symbol, interval, dest string
 			"only daily bars are available for %s without a data subscription (requested %s)",
 			symbol, interval)
 	}
-	url := fmt.Sprintf("https://stooq.com/q/d/l/?s=%s.us&i=d", strings.ToLower(symbol))
-	return h.download(ctx, url, dest, "open")
+
+	url := fmt.Sprintf(
+		"%s/v8/finance/chart/%s?range=10y&interval=1d",
+		strings.TrimRight(h.EquityBaseURL(), "/"), strings.ToUpper(symbol))
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	// Yahoo refuses a request without a browser-shaped user agent.
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")
+
+	resp, err := h.Client.Do(req)
+	if err != nil {
+		return fmt.Errorf("fetching %s: %w", symbol, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("fetching %s: HTTP %d", symbol, resp.StatusCode)
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return err
+	}
+	return writeEquityCSV(raw, dest, symbol)
+}
+
+// EquityBaseURL is where daily equity history comes from.
+func (h *History) EquityBaseURL() string {
+	if h.EquityHistoryURL != "" {
+		return h.EquityHistoryURL
+	}
+	return "https://query1.finance.yahoo.com"
+}
+
+// writeEquityCSV converts a chart response into the CSV the engine loads.
+func writeEquityCSV(raw []byte, dest, symbol string) error {
+	var parsed struct {
+		Chart struct {
+			Result []struct {
+				Timestamp  []int64 `json:"timestamp"`
+				Indicators struct {
+					Quote []struct {
+						Open   []*float64 `json:"open"`
+						High   []*float64 `json:"high"`
+						Low    []*float64 `json:"low"`
+						Close  []*float64 `json:"close"`
+						Volume []*float64 `json:"volume"`
+					} `json:"quote"`
+				} `json:"indicators"`
+			} `json:"result"`
+			Error any `json:"error"`
+		} `json:"chart"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return fmt.Errorf("%s: the history source returned something unreadable: %w", symbol, err)
+	}
+	if len(parsed.Chart.Result) == 0 || len(parsed.Chart.Result[0].Indicators.Quote) == 0 {
+		return fmt.Errorf("%s: no history was returned", symbol)
+	}
+
+	result := parsed.Chart.Result[0]
+	quote := result.Indicators.Quote[0]
+
+	var out strings.Builder
+	out.WriteString("Date,Open,High,Low,Close,Volume\n")
+	rows := 0
+	for i, ts := range result.Timestamp {
+		// A holiday or a halt leaves nulls. A bar with no close is not a bar,
+		// and carrying one through would put a hole in every indicator that
+		// touches it.
+		if i >= len(quote.Open) || i >= len(quote.High) || i >= len(quote.Low) ||
+			i >= len(quote.Close) || i >= len(quote.Volume) {
+			break
+		}
+		if quote.Open[i] == nil || quote.High[i] == nil || quote.Low[i] == nil ||
+			quote.Close[i] == nil || quote.Volume[i] == nil {
+			continue
+		}
+		fmt.Fprintf(&out, "%s,%.4f,%.4f,%.4f,%.4f,%.0f\n",
+			time.Unix(ts, 0).UTC().Format("2006-01-02"),
+			*quote.Open[i], *quote.High[i], *quote.Low[i], *quote.Close[i], *quote.Volume[i])
+		rows++
+	}
+	if rows < 60 {
+		return fmt.Errorf("%s: only %d usable bars came back", symbol, rows)
+	}
+
+	// Written to a temporary file and renamed, so a reader never sees a
+	// half-written file.
+	tmp := dest + ".partial"
+	if err := os.WriteFile(tmp, []byte(out.String()), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dest)
 }
 
 // download fetches a CSV, verifies it looks like one, and writes it atomically.

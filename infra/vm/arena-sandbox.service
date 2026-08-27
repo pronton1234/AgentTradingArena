@@ -1,0 +1,32 @@
+[Unit]
+Description=Agent Trading Arena — sandbox for user code
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arena
+Group=arena
+WorkingDirectory=/opt/arena/sandbox
+EnvironmentFile=/etc/arena/sandbox.env
+ExecStart=/opt/arena/agents/.venv/bin/python -m arena_sandbox.service
+Restart=always
+RestartSec=5
+
+# This one runs strangers' code. It gets the strictest treatment of the three,
+# and the layers inside it are described in sandbox/README.md.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+# Four fork servers, each holding a warm interpreter.
+MemoryMax=4G
+# A backstop under the sandbox's own pid limits, at the service level.
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target
