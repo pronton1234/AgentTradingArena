@@ -96,7 +96,7 @@ def available() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY"))
 
 
-def get_model(name: str):
+def get_model(name: str, max_tokens: int = 2048):
     """Build a chat model, or return None if the LLM layer is unavailable.
 
     Returning None rather than raising is intentional: no API key is a normal
@@ -109,13 +109,17 @@ def get_model(name: str):
     quietly false forever. Diversity between agents comes from their graph
     shapes and their models, which is where it belongs; a sampling knob was
     never doing the work.
+
+    `max_tokens` defaults to a verdict-sized budget. Callers that ask for whole
+    modules rather than short JSON must raise it, or they get a file that stops
+    mid-function.
     """
     if not available():
         return None
     try:
         from langchain_anthropic import ChatAnthropic
 
-        return ChatAnthropic(model=name, max_tokens=2048)
+        return ChatAnthropic(model=name, max_tokens=max_tokens)
     except Exception as exc:  # pragma: no cover - depends on the environment
         log.warning("LLM unavailable (%s); falling back to deterministic decisions", exc)
         return None

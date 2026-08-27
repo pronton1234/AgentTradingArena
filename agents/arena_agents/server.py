@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from . import llm
+from .authoring import GeneratedAgent, describe, generate, validate
 from .contract import DecisionRequest, DecisionResponse
 from .registry import available_strategies, decide, get_graph
 from .tools import TOOL_NAMES
@@ -83,6 +84,77 @@ def graph_shape(strategy: str) -> JSONResponse:
         return JSONResponse({"strategy": strategy, "nodes": [], "edges": [], "error": str(exc)})
 
     return JSONResponse({"strategy": strategy, "nodes": nodes, "edges": edges})
+
+
+# ---------------------------------------------------------------- authoring
+#
+# Everything below serves the in-browser agent editor. Generation and
+# validation are deliberately separate calls: a user who edits the code by hand
+# still needs to check it, and re-validating is cheap where re-generating is
+# neither cheap nor deterministic.
+
+
+class GenerateBody(BaseModel):
+    description: str
+    model: str = "claude-opus-5"
+
+
+class CodeBody(BaseModel):
+    code: str
+
+
+def _authored(result: GeneratedAgent) -> dict:
+    return {
+        "code": result.code,
+        "ok": result.ok,
+        "error": result.error,
+        "nodes": result.nodes,
+        "edges": result.edges,
+        "sample": result.sample,
+        "summary": describe(result.code),
+    }
+
+
+@app.post("/author/generate")
+def author_generate(body: GenerateBody) -> JSONResponse:
+    """Description in, a validated agent module out.
+
+    The result is returned whether or not it validates. A user who can see the
+    code and the error can fix it or re-prompt; hiding a near-miss behind a 500
+    would throw away the most useful thing we have.
+    """
+    try:
+        code = generate(body.description, model=body.model)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except RuntimeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
+    except Exception as exc:
+        log.warning("generation failed: %s", exc)
+        return JSONResponse({"error": f"the model could not be reached: {exc}"}, status_code=502)
+
+    return JSONResponse(_authored(validate(code)))
+
+
+@app.post("/author/validate")
+def author_validate(body: CodeBody) -> JSONResponse:
+    """Compile, build, and run one real decision against the shared fixture."""
+    return JSONResponse(_authored(validate(body.code)))
+
+
+@app.post("/author/graph")
+def author_graph(body: CodeBody) -> JSONResponse:
+    """The shape of posted code, for the editor's diagram.
+
+    Same output as /graph/{strategy}, but for an agent that does not exist yet.
+    """
+    result = validate(body.code)
+    return JSONResponse({
+        "nodes": result.nodes,
+        "edges": result.edges,
+        "ok": result.ok,
+        "error": result.error,
+    })
 
 
 def main() -> None:
