@@ -34,6 +34,15 @@ log() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 have gcloud || { echo "gcloud is not installed: https://cloud.google.com/sdk/docs/install"; exit 1; }
+have git || { echo "git is not installed"; exit 1; }
+
+# The upload is `git archive HEAD`, so anything uncommitted would be silently
+# left behind — and the deployed site would not be the code you just looked at.
+if ! git diff-index --quiet HEAD -- 2>/dev/null; then
+  echo "There are uncommitted changes. Commit them first, or they will not deploy:"
+  git status --short
+  exit 1
+fi
 
 log "Enabling the APIs this needs"
 gcloud services enable compute.googleapis.com secretmanager.googleapis.com \
@@ -99,6 +108,17 @@ gcloud compute firewall-rules describe arena-web --project "$PROJECT_ID" >/dev/n
 # to loopback and are reached through Caddy, so an exposed port would be a way
 # past TLS and past the front door.
 
+log "Reserving a static address"
+# Reserved before the VM exists so it can be attached at creation. Doing it
+# afterwards means deleting and re-adding the access config, whose default name
+# differs between images — a step that fails on some and not others.
+region="${ZONE%-*}"
+gcloud compute addresses describe arena-ip --region "$region" --project "$PROJECT_ID" >/dev/null 2>&1 ||
+  gcloud compute addresses create arena-ip --region "$region" --project "$PROJECT_ID"
+ip=$(gcloud compute addresses describe arena-ip --region "$region" \
+  --format 'value(address)' --project "$PROJECT_ID")
+echo "  $ip"
+
 log "Creating the VM"
 if ! gcloud compute instances describe "$INSTANCE" --zone "$ZONE" --project "$PROJECT_ID" >/dev/null 2>&1; then
   gcloud compute instances create "$INSTANCE" \
@@ -108,55 +128,63 @@ if ! gcloud compute instances describe "$INSTANCE" --zone "$ZONE" --project "$PR
     --service-account "$sa" \
     --scopes https://www.googleapis.com/auth/cloud-platform \
     --tags arena \
+    --address "$ip" \
     --metadata-from-file startup-script=infra/vm/startup.sh \
     --metadata "arena-domain=${DOMAIN},arena-project=${PROJECT_ID}" \
     --project "$PROJECT_ID"
 else
-  echo "  $INSTANCE already exists; updating its metadata"
+  echo "  $INSTANCE already exists; refreshing its startup script"
   gcloud compute instances add-metadata "$INSTANCE" --zone "$ZONE" \
     --metadata-from-file startup-script=infra/vm/startup.sh \
     --metadata "arena-domain=${DOMAIN},arena-project=${PROJECT_ID}" \
     --project "$PROJECT_ID"
+  # Re-run it, so a changed startup script takes effect without a reboot.
+  gcloud compute ssh "$INSTANCE" --zone "$ZONE" --project "$PROJECT_ID" \
+    --command "sudo google_metadata_script_runner startup" || true
 fi
 
-log "Reserving a static address"
-# Static, because the DNS records point at it and an ephemeral address changes
-# on every stop.
-gcloud compute addresses describe arena-ip --region "${ZONE%-*}" --project "$PROJECT_ID" >/dev/null 2>&1 ||
-  gcloud compute addresses create arena-ip --region "${ZONE%-*}" --project "$PROJECT_ID"
-ip=$(gcloud compute addresses describe arena-ip --region "${ZONE%-*}" \
-  --format 'value(address)' --project "$PROJECT_ID")
-
-current=$(gcloud compute instances describe "$INSTANCE" --zone "$ZONE" \
-  --format 'value(networkInterfaces[0].accessConfigs[0].natIP)' --project "$PROJECT_ID")
-if [ "$current" != "$ip" ]; then
-  gcloud compute instances delete-access-config "$INSTANCE" --zone "$ZONE" \
-    --access-config-name "external-nat" --project "$PROJECT_ID" || true
-  gcloud compute instances add-access-config "$INSTANCE" --zone "$ZONE" \
-    --access-config-name "external-nat" --address "$ip" --project "$PROJECT_ID"
-fi
+log "Waiting for the machine to finish its first boot"
+# apt, docker and caddy on a fresh Debian image take a few minutes, and
+# install.sh needs all of them. Without this the first deploy fails on a
+# missing compiler and looks like a broken script.
+for i in $(seq 1 60); do
+  if gcloud compute ssh "$INSTANCE" --zone "$ZONE" --project "$PROJECT_ID" \
+       --command "test -f /var/lib/arena/.startup-done" >/dev/null 2>&1; then
+    echo "  ready"
+    break
+  fi
+  [ "$i" = 60 ] && { echo "  the machine never finished starting up; check:"; \
+    echo "    gcloud compute ssh $INSTANCE --zone $ZONE --command 'sudo journalctl -u google-startup-scripts'"; exit 1; }
+  sleep 10
+done
 
 log "Uploading the source"
-# rsync rather than a container image: the VM builds what it runs, so there is
-# one artifact to reason about and no registry to keep in step.
-ssh_run() {
-  gcloud compute ssh "$INSTANCE" --zone "$ZONE" --project "$PROJECT_ID" --command "$1"
-}
+# git archive rather than scp of the working tree: the tree carries 2GB of
+# build output (engine/target, node_modules, .venv) that the VM rebuilds
+# anyway, and it would also happily upload anything untracked sitting in it.
+# This sends exactly what is committed.
+bundle="$(mktemp -d)/arena-src.tar.gz"
+git archive --format=tar.gz -o "$bundle" HEAD
+echo "  $(du -h "$bundle" | cut -f1)"
 
-ssh_run "sudo rm -rf /tmp/arena-src && mkdir -p /tmp/arena-src/data"
-gcloud compute scp --recurse --zone "$ZONE" --project "$PROJECT_ID" \
-  agents engine platform sandbox frontend schemas scripts starters infra Makefile \
-  "$INSTANCE:/tmp/arena-src/"
+gcloud compute ssh "$INSTANCE" --zone "$ZONE" --project "$PROJECT_ID" \
+  --command "rm -rf /tmp/arena-src && mkdir -p /tmp/arena-src/data"
+gcloud compute scp --zone "$ZONE" --project "$PROJECT_ID" \
+  "$bundle" "$INSTANCE:/tmp/arena-src.tar.gz"
+gcloud compute ssh "$INSTANCE" --zone "$ZONE" --project "$PROJECT_ID" \
+  --command "tar -xzf /tmp/arena-src.tar.gz -C /tmp/arena-src && rm /tmp/arena-src.tar.gz"
 
-# The market data the ladder's duels read straight off disk. Uploaded rather
-# than fetched on the VM because these files are already known-good here, and
-# a duel against a half-downloaded history is worse than no duel.
+# The market data is not in git — it is fetched, and large — but the ladder's
+# duels read it straight off disk, so it has to arrive somehow.
 gcloud compute scp --zone "$ZONE" --project "$PROJECT_ID" \
   data/*.csv "$INSTANCE:/tmp/arena-src/data/"
+rm -f "$bundle"
 
-log "Building and starting"
+log "Building and starting (this takes about ten minutes the first time)"
+# From the uploaded source: /opt/arena/bin/install.sh does not exist yet on a
+# machine that has never been deployed to.
 gcloud compute ssh "$INSTANCE" --zone "$ZONE" --project "$PROJECT_ID" \
-  --command "sudo /opt/arena/bin/install.sh"
+  --command "sudo bash /tmp/arena-src/infra/vm/install.sh"
 
 cat <<DONE
 

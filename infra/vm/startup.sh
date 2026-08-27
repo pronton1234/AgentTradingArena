@@ -121,4 +121,8 @@ cat > /etc/systemd/system/caddy.service.d/override.conf <<'OVERRIDE'
 EnvironmentFile=/etc/arena/caddy.env
 OVERRIDE
 
+# The marker the deploy script waits on. Written last, so its presence means
+# the packages and the secrets are both in place — install.sh needs docker, a
+# compiler and a python3-venv, and on a fresh machine apt takes minutes.
+touch /var/lib/arena/.startup-done
 echo "startup complete"
