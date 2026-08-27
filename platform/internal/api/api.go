@@ -32,7 +32,7 @@ type Server struct {
 	Queue   *jobs.Queue
 	Catalog *marketdata.Catalog
 	// Bars for the chart. Nil disables the candles endpoint.
-	Candles  *marketdata.Candles
+	Candles *marketdata.Candles
 	// Finding something to trade, across every venue at once.
 	Search   *marketdata.Search
 	Log      *slog.Logger
@@ -49,6 +49,9 @@ type Server struct {
 	// Sign-in. Nil disables the account routes entirely, which is a valid way
 	// to run the platform privately.
 	Auth *auth.Service
+	// Signing in with Google. Safe to leave zero: an unconfigured client
+	// reports itself as such and the front end does not offer the button.
+	Google *auth.Google
 
 	// Model brokering. Nil for a deployment that does not let agents call a
 	// model at all, which is a coherent way to run this and the default when no

@@ -67,6 +67,42 @@ Two are generated on first deploy and then left alone:
 - `arena-sandbox-token` — the shared secret the sandbox presents when brokering
   a model call. Safe to rotate; do both services together.
 
+### Signing in with Google
+
+Optional. Without `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` the site offers
+only the emailed link, and the Google button is not drawn — the front end asks
+`/api/auth/methods` rather than assuming.
+
+To turn it on, create an OAuth client in the Google Cloud console
+(**APIs & Services → Credentials → Create credentials → OAuth client ID**,
+application type **Web application**) and give it these two entries:
+
+| Field | Value |
+|---|---|
+| Authorised JavaScript origin | `https://agent-trading-arena.com` |
+| Authorised redirect URI | `https://agent-trading-arena.com/api/auth/google/callback` |
+
+The redirect URI must match byte for byte — Google compares the whole string,
+including the scheme and the absence of a trailing slash. The platform derives
+it from `ARENA_PUBLIC_URL` rather than taking it as its own setting, so there is
+only one place for the two to disagree.
+
+Then put the client ID and secret in `~/.config/agent-trading-arena/env` and
+redeploy:
+
+```
+GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=...
+```
+
+For local work, add `http://localhost:8080` and
+`http://localhost:8080/api/auth/google/callback` to the same client, or make a
+second one.
+
+The consent screen needs the `email` scope and nothing else. That is not a
+sensitive scope, so the app does not need Google's verification review; leaving
+it in testing mode limits sign-in to the accounts you list as test users.
+
 ## After a code change
 
 ```bash

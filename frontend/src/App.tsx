@@ -75,11 +75,16 @@ export function App() {
     const params = new URLSearchParams(window.location.search);
     const signin = params.get("signin");
     if (!signin) return;
-    setBanner(
-      signin === "ok"
-        ? "You're signed in."
-        : "That sign-in link had expired or had already been used. Try again.",
-    );
+    // Each outcome the callbacks can redirect with, said in a way that tells
+    // somebody what to do next rather than what went wrong internally.
+    const outcomes: Record<string, string> = {
+      ok: "You're signed in.",
+      expired: "That sign-in link had expired or had already been used. Try again.",
+      cancelled: "Sign-in was cancelled. Nothing happened.",
+      failed: "Google could not confirm that account. Try again, or use an emailed link.",
+      unavailable: "Signing in with Google is not set up on this deployment.",
+    };
+    setBanner(outcomes[signin] ?? outcomes.expired!);
     if (signin === "ok") refreshMe();
     window.history.replaceState({}, "", window.location.pathname + window.location.hash);
     const timer = window.setTimeout(() => setBanner(null), 6000);

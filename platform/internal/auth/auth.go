@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -133,6 +134,16 @@ func (s *Service) Redeem(ctx context.Context, token string) (*model.User, string
 		return nil, "", err
 	}
 
+	return s.SignIn(ctx, email)
+}
+
+// SignIn creates a session for an address whose ownership has already been
+// established — by redeeming an emailed link, or by Google confirming it.
+//
+// The address is the whole identity. Somebody who signs in with a link one day
+// and with Google the next lands on the same account, and the platform stores
+// no per-provider identifier it would then have to keep in sync.
+func (s *Service) SignIn(ctx context.Context, email string) (*model.User, string, error) {
 	user, err := s.store.UpsertUserByEmail(ctx, email)
 	if err != nil {
 		return nil, "", err
@@ -148,6 +159,11 @@ func (s *Service) Redeem(ctx context.Context, token string) (*model.User, string
 		return nil, "", err
 	}
 	return user, sessionToken, nil
+}
+
+// constantTimeEqual compares two secrets without leaking where they diverge.
+func constantTimeEqual(a, b string) bool {
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 func (s *Service) UserFromRequest(r *http.Request) (*model.User, bool) {

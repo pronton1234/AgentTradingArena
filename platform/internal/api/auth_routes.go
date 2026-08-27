@@ -15,6 +15,9 @@ func (s *Server) registerAuthRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("POST /api/auth/request", s.requestSignInLink)
 	mux.HandleFunc("GET /api/auth/callback", s.signInCallback)
+	mux.HandleFunc("GET /api/auth/google", s.googleStart)
+	mux.HandleFunc("GET /api/auth/google/callback", s.googleCallback)
+	mux.HandleFunc("GET /api/auth/methods", s.authMethods)
 	mux.HandleFunc("POST /api/auth/signout", s.signOut)
 	mux.HandleFunc("GET /api/me", s.currentUser)
 	mux.HandleFunc("GET /api/me/agents", s.myAgents)
@@ -109,4 +112,67 @@ func (s *Server) isHTTPS(r *http.Request) bool {
 		return true
 	}
 	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+// --- signing in with Google ------------------------------------------------
+
+// authMethods tells the front end which buttons to draw.
+//
+// A "Continue with Google" button on a deployment without OAuth credentials is
+// a button that goes nowhere, and the person who clicks it has no way to know
+// that is our fault rather than theirs.
+func (s *Server) authMethods(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"email":  true,
+		"google": s.Google.Configured(),
+	})
+}
+
+func (s *Server) googleStart(w http.ResponseWriter, r *http.Request) {
+	redirect, state, err := s.Google.Start()
+	if err != nil {
+		http.Redirect(w, r, "/?signin=unavailable", http.StatusSeeOther)
+		return
+	}
+	auth.SetStateCookie(w, state, s.isHTTPS(r))
+	http.Redirect(w, r, redirect, http.StatusSeeOther)
+}
+
+// googleCallback finishes the round trip.
+//
+// Every failure lands back on the site with a short reason in the query string
+// rather than showing raw JSON: this URL is reached by a top-level navigation
+// from accounts.google.com, so whoever sees the outcome is a person, not a
+// script.
+func (s *Server) googleCallback(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+
+	// Somebody who declines on the consent screen comes back here with an
+	// error and no code. That is not a failure worth a scary message.
+	if q.Get("error") != "" {
+		http.Redirect(w, r, "/?signin=cancelled", http.StatusSeeOther)
+		return
+	}
+	if err := auth.CheckState(w, r, q.Get("state"), s.isHTTPS(r)); err != nil {
+		s.Log.Info("google sign-in rejected", "err", err)
+		http.Redirect(w, r, "/?signin=expired", http.StatusSeeOther)
+		return
+	}
+
+	email, err := s.Google.Exchange(r.Context(), q.Get("code"))
+	if err != nil {
+		s.Log.Info("google sign-in failed", "err", err)
+		http.Redirect(w, r, "/?signin=failed", http.StatusSeeOther)
+		return
+	}
+
+	user, token, err := s.Auth.SignIn(r.Context(), email)
+	if err != nil {
+		s.Log.Error("creating a session after google sign-in", "err", err)
+		http.Redirect(w, r, "/?signin=failed", http.StatusSeeOther)
+		return
+	}
+	auth.SetSessionCookie(w, token, s.isHTTPS(r))
+	s.Log.Info("signed in", "user", user.Handle, "via", "google")
+	http.Redirect(w, r, "/?signin=ok", http.StatusSeeOther)
 }

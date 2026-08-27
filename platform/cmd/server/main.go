@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -108,6 +109,18 @@ func run() error {
 	}
 	authService := auth.New(st, mailer, cfg.PublicBaseURL, log)
 
+	// The redirect URI is derived rather than configured. It has to match what
+	// is registered on the OAuth client byte for byte, and two settings that
+	// must agree is one more chance for them not to.
+	google := &auth.Google{
+		ClientID:     cfg.GoogleClientID,
+		ClientSecret: cfg.GoogleClientSecret,
+		RedirectURL:  strings.TrimRight(cfg.PublicBaseURL, "/") + "/api/auth/google/callback",
+	}
+	if google.Configured() {
+		log.Info("google sign-in enabled", "redirect_uri", google.RedirectURL)
+	}
+
 	// Serve the built dashboard from this process when one exists, so the whole
 	// app is a single origin on one port. Absent in development, where Vite
 	// serves it and proxies the API.
@@ -196,6 +209,7 @@ func run() error {
 		WS:           hub,
 		Static:       static,
 		Auth:         authService,
+		Google:       google,
 		Broker:       broker,
 		SecretBox:    secretBox,
 		SandboxToken: cfg.SandboxToken,

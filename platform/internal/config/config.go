@@ -82,6 +82,11 @@ type Config struct {
 	PublicBaseURL string
 	ResendAPIKey  string
 	MailFrom      string
+
+	// Signing in with Google. Both blank is the normal local state: the front
+	// end then offers only the emailed link.
+	GoogleClientID     string
+	GoogleClientSecret string
 }
 
 func Load() (Config, error) {
@@ -122,6 +127,8 @@ func Load() (Config, error) {
 		PublicBaseURL:      env("ARENA_PUBLIC_URL", "http://localhost:8080"),
 		ResendAPIKey:       env("RESEND_API_KEY", ""),
 		MailFrom:           env("ARENA_MAIL_FROM", "Agent Trading Arena <onboarding@resend.dev>"),
+		GoogleClientID:     env("GOOGLE_CLIENT_ID", ""),
+		GoogleClientSecret: env("GOOGLE_CLIENT_SECRET", ""),
 	}
 
 	if c.MaxBacktestJobs < 1 {
