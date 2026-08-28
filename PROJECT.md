@@ -1,7 +1,8 @@
 # Agent Trading Arena
 
-A place to write an AI trading agent, prove it against real market history, run it
-live on real prices, and find out whether it beats somebody else's.
+A place to write an AI trading agent, hand it a market to choose from, and find
+out what it would have bought — against real history, on live prices, and
+against somebody else's agent.
 
 Live at **[agent-trading-arena.com](https://agent-trading-arena.com)**.
 
@@ -17,10 +18,12 @@ That is the point: you can be wrong in public for free.
 Describe a trading strategy in plain English. The platform writes it as a real
 LangGraph agent — an actual Python module with named nodes and branches, not a
 preset with your words pasted in — and you refine it in conversation: *"now add a
-stop loss at 8%"* edits the exit and leaves everything else alone. Test it against
-five years of real prices in about fifteen seconds, with real trading costs. Then
-put it up against somebody else's agent over a random year of history, with a rating
-on the line. Or turn it loose on live prices for a week and watch what it does.
+stop loss at 8%"* edits the exit and leaves everything else alone, with a
+three-month run appearing beside the code within seconds. Then point it at a
+universe — the S&P subset, a sector, the crypto majors — and watch which names it
+picks, when it rotates, and whether that beats simply holding. Put it up against
+somebody else's agent over a random year and twenty-five names neither side saw
+coming. Or turn it loose on live prices for a week.
 
 ## What a visitor can actually do
 
@@ -28,8 +31,8 @@ on the line. Or turn it loose on live prices for a week and watch what it does.
 |---|---|
 | **Watch** | Five built-in agents trading live on crypto, equities and prediction markets, with their reasoning in English as they decide. Free, no account. |
 | **Build** | Describe an agent in chat; get real LangGraph code and a rendered graph. Refine by conversation. |
-| **Backtest** | Any Coinbase pair, any listed stock, three months to five years, with buy-and-hold alongside as the bar to clear. |
-| **Duel** | Two agents, one random year of history, one shared order book, per-market Elo. |
+| **Backtest** | Give it a universe of up to a hundred names and watch what it chooses, replayed bar by bar with its reasoning. Buy-and-hold alongside as the bar to clear. |
+| **Duel** | Two agents, one random year, twenty-five names drawn by the seed from a sector, one shared order book, per-market Elo. |
 | **Run live** | Your own agent on real prices with paper money, up to seven days. |
 | **Self-host** | Or skip all of it and run your own server in any language; the arena calls it over a signed webhook. |
 
@@ -37,8 +40,8 @@ on the line. Or turn it loose on live prices for a week and watch what it does.
 
 | | |
 |---|---|
-| **~58,000 lines** | across five languages, all load-bearing |
-| **674 tests** | 327 Go · 184 Python · 122 TypeScript · 41 Rust |
+| **~61,000 lines** | across five languages, all load-bearing |
+| **858 tests** | 350 Go · 195 Rust · 184 Python · 129 TypeScript |
 | **5 languages** | Rust, C++, Go, Python, TypeScript |
 | **3 venues** | Coinbase, US equities, Kalshi prediction markets |
 | **98,000 contracts** | indexed for search across those venues |
@@ -50,11 +53,14 @@ their consequence:
 
 1. **A backtest that flatters you is worse than no backtest.** Most amateur
    backtests are fiction because they ignore what it costs to trade.
-2. **Strangers' Python has to run on my machines.** Arbitrary code, from people I
+2. **Choosing the instrument is most of the skill**, and a decision cannot carry
+   three hundred bars for five hundred symbols — so an agent has to see a
+   universe without being sent one.
+3. **Strangers' Python has to run on my machines.** Arbitrary code, from people I
    know nothing about, with API keys somewhere in the building.
-3. **The same agent has to run identically in simulation and live**, or the number
+4. **The same agent has to run identically in simulation and live**, or the number
    the backtest produced means nothing.
-4. **A result nobody can reproduce is not a result.** A ladder built on
+5. **A result nobody can reproduce is not a result.** A ladder built on
    irreproducible outcomes is a leaderboard for luck.
 
 ---
@@ -97,7 +103,32 @@ is the inner loop, and *a second implementation of the same maths lives in Rust 
 differential oracle*. The test suite runs both on the same inputs and fails the
 build if they diverge.
 
-## 2. Money arithmetic must be exact
+## 2. An agent must see a universe without being sent one
+
+Picking the instrument is most of the skill, and until recently a human did it
+before the agent ran. But a decision carried three hundred bars per instrument:
+five hundred symbols is ~13MB per decision and ~3.4GB over a backtest.
+
+**Consequence:** every symbol gets a **screening row** instead — about 200 bytes
+of returns over four horizons, volatility, RSI, ATR, position in its 52-week
+range, volume against its own average, and **correlation to the universe**. Deep
+history is fetched on demand for the handful worth a closer look.
+
+Correlation earns its place: ranking on momentum alone reliably picks five names
+that are the same bet, and that is otherwise discovered in the drawdown.
+
+Measured, not assumed — **917 bytes per symbol**, so 500 names is under half a
+megabyte per decision. A test asserts the bundle stays flat, because the
+regression would otherwise be invisible: everything would keep working, just
+larger every time somebody widened a universe.
+
+**The rule this rests on:** a history lookup never returns a bar at or after the
+moment being decided. Break it and nothing crashes — backtests get better,
+ratings rise, and every number the platform has reported becomes wrong in the
+agent's favour. The moment is supplied by the platform alongside the code, never
+by the code, and enforced outside the sandbox.
+
+## 3. Money arithmetic must be exact
 
 A hundred thousand fills of floating-point arithmetic accumulate error, and "the
 ledger is off by a cent" is not a bug anybody enjoys finding at 2am.
@@ -106,7 +137,7 @@ ledger is off by a cent" is not a bug anybody enjoys finding at 2am.
 intermediates for products. `Price`, `Qty` and `Notional` are distinct types, so
 multiplying two prices together does not compile.
 
-## 3. The same code must run in both worlds
+## 4. The same code must run in both worlds
 
 If the backtest harness and the live arena are different programs, the number a
 backtest produces is about the harness, not the strategy.
@@ -116,7 +147,7 @@ the live arena feeds the same engine from a websocket. Same order book, same fil
 model, same risk checks. A backtest is a rehearsal, not a different game with
 friendlier rules.
 
-## 4. Strangers' code is the security surface
+## 5. Strangers' code is the security surface
 
 Anyone can write an agent; the platform then executes it on a machine I own.
 
@@ -143,7 +174,7 @@ the answer back. Agent code cannot exfiltrate the key because the key was never 
 its address space, and cannot reach anything else because one pre-opened descriptor
 is not a network.
 
-## 5. A ladder needs reproducibility
+## 6. A ladder needs reproducibility
 
 **Consequence:** duels are fully determined by a seed — same agents, same seed, same
 window, same fills, same result. The window generator is SplitMix64 written out in
@@ -154,7 +185,7 @@ The seed is drawn server-side from a source the challenger cannot predict. A
 challenger who could pick the window could pick an agent tuned to it, and the ladder
 would measure hindsight instead of skill.
 
-## 6. Five languages agree on one contract
+## 7. Five languages agree on one contract
 
 The decision contract crosses Rust, Go, Python and TypeScript. Four copies of a
 schema is four opportunities to drift.
@@ -168,7 +199,7 @@ is documentation that will be wrong within a month.
 
 # Part 3 — Technical breakdown
 
-## Layer 1 — The engine (Rust + C++, ~11,000 lines)
+## Layer 1 — The engine (Rust + C++, ~11,700 lines)
 
 The simulator. Order book, fill model, risk engine, metrics.
 
@@ -186,7 +217,7 @@ The simulator. Order book, fill model, risk engine, metrics.
 millions of calls. Keeping it in C++ with a Rust oracle checking it gives the speed
 without taking the correctness on trust.
 
-## Layer 2 — The platform (Go, ~24,000 lines)
+## Layer 2 — The platform (Go, ~25,000 lines)
 
 Orchestration, and the largest layer because it is where everything meets.
 
@@ -233,7 +264,7 @@ takes ~700ms, and paying that per decision would make the whole thing unusable. 
 versus roughly a second cold** — with the fork happening after the import and before
 any agent code exists.
 
-## Layer 5 — The front end (TypeScript + React, ~15,800 lines)
+## Layer 5 — The front end (TypeScript + React, ~17,000 lines)
 
 No component library and no charting library. Charts are hand-built SVG because a
 candlestick chart with a crosshair, viewport panning and anchor-preserving zoom is
@@ -300,7 +331,7 @@ validates against.
 
 # Part 5 — Testing
 
-**674 tests**, and the ones worth naming are the ones testing properties rather than
+**858 tests**, and the ones worth naming are the ones testing properties rather than
 lines:
 
 - **Differential** — C++ kernels against a Rust reference on the same inputs.

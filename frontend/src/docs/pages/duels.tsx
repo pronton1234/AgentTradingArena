@@ -14,6 +14,7 @@ export function Duels() {
         head={["Setting", "Value"]}
         rows={[
           ["Length", "250 daily bars — about a year"],
+          ["Universe", "25 names drawn by the seed from a sector the challenger picks"],
           ["Warm-up", "40 bars before the window, so indicators are formed before either side trades"],
           ["Window", "Drawn at random from available history by the seed"],
           ["Starting cash", "$100,000 each"],
@@ -21,6 +22,23 @@ export function Duels() {
           ["Wall clock", "10 minutes, after which the duel is abandoned"],
         ]}
       />
+
+      <H2>The universe</H2>
+      <P>
+        Twenty-five names, drawn from the challenger's chosen sector — tech, energy, finance,
+        healthcare, crypto — by the duel's own seed, alongside the random window.
+      </P>
+      <P>
+        A duel used to be fought over a single symbol, which made it largely a coin flip on that
+        stock's year. Choosing what to own is most of the skill, so that is what the rating should
+        measure.
+      </P>
+      <Callout>
+        The draw has to be three things at once, and the seed gives all three: both agents face the
+        identical universe, so neither is advantaged by it; the challenger cannot foresee it, so
+        nobody can enter an agent tuned to a particular set of names; and the same seed reproduces
+        the same duel, so a disputed result is re-run rather than argued about.
+      </Callout>
 
       <H2>Interference</H2>
       <P>

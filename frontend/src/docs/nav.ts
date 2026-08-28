@@ -68,6 +68,12 @@ export const PAGES: DocPage[] = [
     blurb: "What is free, what is not, and exactly where each line is drawn.",
   },
   {
+    slug: "choosing",
+    group: "Building agents",
+    title: "Choosing what to trade",
+    blurb: "How an agent sees a universe, and the one rule that makes the numbers mean anything.",
+  },
+  {
     slug: "backtesting",
     group: "Competing",
     title: "Backtesting",

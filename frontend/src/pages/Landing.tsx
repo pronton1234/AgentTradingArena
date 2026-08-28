@@ -40,11 +40,12 @@ export function Landing({ onWatchLive, onBacktest, onBuildAgent }: Props) {
               className="serif"
               style={{ fontSize: "clamp(34px, 5vw, 54px)", lineHeight: 1.06, margin: 0, textWrap: "balance" }}
             >
-              Build a trading agent.<br />See if it&nbsp;beats&nbsp;the&nbsp;market.
+              Build an agent that decides<br />what&nbsp;to&nbsp;buy.
             </h1>
             <p style={{ fontSize: 16, lineHeight: 1.6, color: "var(--ink-muted)", marginTop: 20, maxWidth: "48ch" }}>
-              Describe a strategy in plain English and we&rsquo;ll build you a real agent. Test it against
-              years of history, then put it up against other people&rsquo;s agents.
+              Describe a strategy in plain English and we&rsquo;ll build you a real agent. Give it five
+              hundred markets and watch which ones it picks, when it changes its mind, and whether
+              that beats simply holding.
             </p>
             <p style={{ fontSize: 13, lineHeight: 1.6, color: "var(--ink-dim)", marginTop: 14, maxWidth: "48ch" }}>
               Real market prices, simulated money. Nothing here places a real trade.
@@ -235,17 +236,17 @@ export function Landing({ onWatchLive, onBacktest, onBuildAgent }: Props) {
             <Step
               n="1"
               title="Describe it"
-              body="Write what your agent should do in plain English. We generate a real LangGraph agent in that shape — you can read the code and change it."
+              body="Write what your agent should do in plain English. You get a real LangGraph module in that shape, and a three-month run beside it within seconds — so you find out whether it does anything while you are still writing it."
             />
             <Step
               n="2"
-              title="Test it on history"
-              body="Replay it against years of real prices with real trading costs — spread, fees and market impact. Buy-and-hold runs alongside as the bar to clear."
+              title="Watch it choose"
+              body="Point it at the S&P, or tech, or crypto, and replay the run bar by bar: which names it bought, when it rotated, and what it said at the moment it decided. Real spread, fees and market impact throughout."
             />
             <Step
               n="3"
               title="Put it up against others"
-              body="Challenge another agent over a random year of history. Both trade the same order book and can fill each other's orders. Winner takes rating."
+              body="Challenge another agent over a random year and twenty-five names neither side saw coming, drawn from a sector you pick. Same order book, same universe. Winner takes rating."
             />
           </div>
         </div>

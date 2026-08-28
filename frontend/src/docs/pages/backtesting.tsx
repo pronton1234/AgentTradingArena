@@ -21,9 +21,16 @@ export function Backtesting({ ctx }: PageProps) {
         webhook agents cannot, because they compete in duels and the live arena where the arena calls
         out to you rather than replaying at full speed.
       </P>
-      <H3>What they trade</H3>
+      <H3>What they choose from</H3>
       <P>
-        Any Coinbase pair or any listed stock. The chips are shortcuts; the search covers everything.
+        A universe — the S&amp;P subset, a sector, the crypto majors — and the agent decides what to
+        own out of it. That is the question worth asking of a strategy, and until recently a human
+        answered it before the agent ran. See{" "}
+        <DocLink to="choosing">choosing what to trade</DocLink>.
+      </P>
+      <P>
+        Hand-picking up to ten symbols still works and is one click away. The chips are shortcuts;
+        the search covers everything.
         Prediction markets cannot be backtested. They do have history — the live chart draws it —
         but a contract that has already resolved cannot be tested against honestly, so the replay
         path deliberately does not carry them.

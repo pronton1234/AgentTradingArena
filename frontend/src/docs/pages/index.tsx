@@ -13,6 +13,7 @@ import { PlansPage } from "./plans";
 import { Authoring } from "./authoring";
 import { LangGraphPage } from "./langgraph";
 import { Models } from "./models";
+import { Choosing } from "./choosing";
 import { Backtesting } from "./backtesting";
 import { Duels } from "./duels";
 import { Ladder } from "./ladder";
@@ -44,6 +45,7 @@ export const DOC_PAGES: Record<string, ComponentType<PageProps>> = {
   authoring: Authoring,
   langgraph: LangGraphPage,
   models: Models,
+  choosing: Choosing,
   backtesting: Backtesting,
   duels: Duels,
   ladder: Ladder,
