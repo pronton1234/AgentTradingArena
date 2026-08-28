@@ -35,6 +35,9 @@ cd "$SRC/engine" && cargo build --release
 
 log "Building the platform"
 cd "$SRC/platform" && go build -o "$SRC/arena-server" ./cmd/server
+# The cache warmer, so a universe can be topped up on the machine that
+# serves it rather than only on a laptop.
+cd "$SRC/platform" && go build -o "$SRC/arena-warm" ./cmd/warm
 
 log "Building the dashboard"
 cd "$SRC/frontend" && npm ci --silent && npm run build
@@ -44,6 +47,7 @@ systemctl stop arena-platform arena-agents arena-sandbox 2>/dev/null || true
 
 install -d -o arena -g arena /opt/arena/bin /opt/arena/frontend
 install -m 0755 "$SRC/arena-server" /opt/arena/bin/arena-server
+install -m 0755 "$SRC/arena-warm" /opt/arena/bin/arena-warm
 install -m 0755 "$SRC/engine/target/release/arena-engine" /opt/arena/bin/arena-engine
 rm -rf /opt/arena/frontend && cp -r "$SRC/frontend/dist" /opt/arena/frontend
 rm -rf /opt/arena/agents /opt/arena/sandbox /opt/arena/schemas /opt/arena/starters
