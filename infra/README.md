@@ -56,7 +56,11 @@ market data in with `cp -n` and never touches the database beside it.
 
 Read from `~/.config/agent-trading-arena/env` on your machine, stored in Secret
 Manager, and fetched into `/etc/arena/*.env` (mode 600, owned by the service
-user) at boot. They are never in an image, in instance metadata, or in this
+user) at boot.
+
+The file is sourced by a shell, so **any value containing a space, `<`, `>`, `&`
+or `;` must be quoted**. An unquoted one is a syntax error that fails the whole
+file, not just that line. They are never in an image, in instance metadata, or in this
 repository.
 
 Two are generated on first deploy and then left alone:
@@ -79,8 +83,11 @@ Get a key from [resend.com](https://resend.com) (the free tier is generous), the
 
 ```
 RESEND_API_KEY=re_...
-ARENA_MAIL_FROM=Agent Trading Arena <hello@your-domain>
+ARENA_MAIL_FROM="Agent Trading Arena <hello@your-domain>"
 ```
+
+**Quote it.** This file is sourced by a shell, so an unquoted `<` is a redirect
+and the whole file fails to parse — taking every other secret with it.
 
 The `from` address must be on a domain verified with Resend. Their sandbox
 sender works for testing without verifying anything.

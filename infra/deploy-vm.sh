@@ -56,6 +56,20 @@ gcloud services enable compute.googleapis.com secretmanager.googleapis.com \
 log "Loading secrets into Secret Manager"
 config="${ARENA_ENV_FILE:-$HOME/.config/agent-trading-arena/env}"
 [ -f "$config" ] || { echo "no secrets file at $config"; exit 1; }
+
+# Check it parses before sourcing it.
+#
+# This file is shell, so one unquoted value — an address like
+# `Name <a@b>`, say — is a syntax error that silently abandons every secret
+# after it. Sourcing a broken config used to leave the deploy running with an
+# empty environment, which fails much later and looks like something else.
+if ! bash -n "$config" 2>/dev/null; then
+  echo "  $config has a shell syntax error:"
+  bash -n "$config" 2>&1 | sed 's/^/    /'
+  echo "  Values containing spaces or < > & ; must be quoted."
+  exit 1
+fi
+
 # shellcheck disable=SC1090
 set -a; . "$config"; set +a
 
