@@ -29,6 +29,7 @@ import type {
   LiveRunDetail,
   LiveRunList,
   ModelKey,
+  Universe,
 } from "./types";
 
 export class ApiError extends Error {
@@ -152,6 +153,10 @@ export const api = {
    */
   eventMarket: (ticker: string, signal?: AbortSignal) =>
     get<EventMarket>(`/api/events/${encodeURIComponent(ticker)}`, signal),
+
+  /** The pools an agent can be asked to choose from. */
+  universes: (signal?: AbortSignal) =>
+    get<{ universes: Universe[] }>("/api/universes", signal).then((d) => d.universes),
 
   // --- model keys ------------------------------------------------------------
 

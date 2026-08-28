@@ -634,3 +634,14 @@ export interface ModelKey {
   base_url?: string;
   model?: string;
 }
+
+/** A named pool an agent can be asked to choose from. */
+export interface Universe {
+  name: string;
+  label: string;
+  note?: string;
+  /** When the membership was compiled. A dated snapshot, not a live index. */
+  as_of?: string;
+  count: number;
+  class: string;
+}

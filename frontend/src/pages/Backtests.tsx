@@ -18,7 +18,7 @@ import { InstrumentSearch, useSearchHotkey } from "../components/InstrumentSearc
 import { UpgradePrompt } from "../components/UpgradePrompt";
 import { identityFor, STRATEGIES } from "../lib/agents";
 import { relativeTime } from "../lib/format";
-import type { Match, SavedAgent, Session } from "../api/types";
+import type { Match, SavedAgent, Session, Universe } from "../api/types";
 
 /** One competitor in a run: either something you wrote, or a built-in. */
 interface Contender {
@@ -73,6 +73,16 @@ export function Backtests({
   // Starting capital, as typed. Kept as a string so the field can be empty
   // mid-edit without snapping back to a number the moment somebody clears it.
   const [capital, setCapital] = useState("100000");
+  // Which pool the agent chooses from. Empty means the hand-picked list below,
+  // which is the special case rather than the default.
+  const [universe, setUniverse] = useState<string>("");
+  const [universes, setUniverses] = useState<Universe[]>([]);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    api.universes(abort.signal).then(setUniverses).catch(() => {});
+    return () => abort.abort();
+  }, []);
 
   useSearchHotkey(() => setSearchOpen(true));
 
@@ -173,7 +183,7 @@ export function Backtests({
     setPaywall(null);
     try {
       const session = await api.submitBacktest({
-        symbols: markets.map((m) => m.symbol),
+        ...(universe ? { universe } : { symbols: markets.map((m) => m.symbol) }),
         interval: spec.interval,
         from: from.toISOString().slice(0, 10),
         to: to.toISOString().slice(0, 10),
@@ -207,11 +217,12 @@ export function Backtests({
     <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
       <div style={{ maxWidth: 1000, margin: "0 auto", padding: "28px 26px 60px" }}>
         <h1 className="serif" style={{ fontSize: 32, margin: "0 0 8px", lineHeight: 1.15 }}>
-          Test an agent against history
+          See what it would have bought
         </h1>
         <p style={{ margin: "0 0 26px", color: "var(--ink-dim)", fontSize: 14, maxWidth: 640, lineHeight: 1.6 }}>
-          The same engine the live arena uses, with the same spread, fees and market impact — over
-          years of real prices in a few seconds. Buy-and-hold runs alongside as the bar to clear.
+          Give an agent a universe and it decides what to own and when to change its mind — over
+          years of real prices, in a few seconds, with the same spread, fees and market impact the
+          live arena charges. Buy-and-hold runs alongside as the bar to clear.
         </p>
 
         <Step n={1} title="Who trades">
@@ -268,7 +279,49 @@ export function Backtests({
           </div>
         </Step>
 
-        <Step n={2} title="What they trade">
+        <Step n={2} title="What they choose from">
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+            {universes.map((u) => (
+              <button
+                key={u.name}
+                onClick={() => setUniverse(u.name)}
+                title={u.as_of ? `Membership compiled ${u.as_of}` : undefined}
+                style={{
+                  padding: "7px 12px",
+                  borderRadius: 6,
+                  fontSize: 12.5,
+                  textAlign: "left",
+                  border: `1px solid ${universe === u.name ? "var(--amber-dim)" : "var(--rule-soft)"}`,
+                  background: universe === u.name ? "var(--ground-float)" : "var(--ground-raised)",
+                  color: universe === u.name ? "var(--amber-bright)" : "var(--ink)",
+                }}
+              >
+                {u.label}
+                <span style={{ color: "var(--ink-faint)", marginLeft: 6 }}>{u.count}</span>
+              </button>
+            ))}
+            <button
+              onClick={() => setUniverse("")}
+              style={{
+                padding: "7px 12px",
+                borderRadius: 6,
+                fontSize: 12.5,
+                border: `1px solid ${universe === "" ? "var(--amber-dim)" : "var(--rule-soft)"}`,
+                background: universe === "" ? "var(--ground-float)" : "transparent",
+                color: universe === "" ? "var(--amber-bright)" : "var(--ink-dim)",
+              }}
+            >
+              just these markets
+            </button>
+          </div>
+
+          {universe ? (
+            <p style={{ margin: 0, fontSize: 11.5, color: "var(--ink-faint)", lineHeight: 1.6 }}>
+              The agent decides what to own out of{" "}
+              {universes.find((u) => u.name === universe)?.count ?? 0} names, and when to change its
+              mind. Membership is a dated snapshot, not a live index.
+            </p>
+          ) : (
           <div style={{ display: "flex", gap: 7, flexWrap: "wrap", alignItems: "center" }}>
             {markets.map((m) => (
               <span
@@ -309,10 +362,13 @@ export function Backtests({
               + any market
             </button>
           </div>
-          <p style={{ margin: "8px 0 0", fontSize: 11.5, color: "var(--ink-faint)" }}>
-            Every Coinbase pair and every listed stock. Prediction markets chart live, but a
-            contract that has already resolved cannot be backtested against honestly.
-          </p>
+          )}
+          {!universe && (
+            <p style={{ margin: "8px 0 0", fontSize: 11.5, color: "var(--ink-faint)" }}>
+              Up to ten, hand-picked. Every Coinbase pair and every listed stock. Prediction markets
+              chart live, but a contract that has already resolved cannot be backtested honestly.
+            </p>
+          )}
         </Step>
 
         <Step n={3} title="Starting with">
@@ -433,9 +489,13 @@ export function Backtests({
         >
           {busy
             ? "Starting…"
-            : `Run ${runnableAgents} ${runnableAgents === 1 ? "agent" : "agents"} on ${markets
-                .map((m) => m.symbol)
-                .join(", ")}`}
+            : universe
+              ? `Run ${runnableAgents} ${runnableAgents === 1 ? "agent" : "agents"} over ${
+                  universes.find((u) => u.name === universe)?.label ?? universe
+                }`
+              : `Run ${runnableAgents} ${runnableAgents === 1 ? "agent" : "agents"} on ${markets
+                  .map((m) => m.symbol)
+                  .join(", ")}`}
         </button>
 
         {runs.length > 0 && <History runs={runs} onOpen={onOpen} />}
