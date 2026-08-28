@@ -28,7 +28,11 @@ HEADER_BYTES = 10
 
 # Variables the fork server needs and the agent must never see. They are passed
 # through to the server explicitly and removed in the child after the fork.
-SUPERVISOR_ONLY = ("ARENA_PLATFORM_BROKER_URL", "ARENA_SANDBOX_TOKEN")
+SUPERVISOR_ONLY = (
+    "ARENA_PLATFORM_BROKER_URL",
+    "ARENA_PLATFORM_HISTORY_URL",
+    "ARENA_SANDBOX_TOKEN",
+)
 
 # How much longer than the decision's own budget to wait for the server that is
 # supervising it. If the server has not answered by then it is not going to.

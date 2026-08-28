@@ -76,6 +76,8 @@ type Server struct {
 	// closes that route, which is the safe default for an endpoint that spends
 	// users' money.
 	SandboxToken string
+	// Where cached bars live, for the history callback.
+	DataDir string
 
 	// Per-key request limiter for authenticated routes.
 	Limiter *RateLimiter
@@ -105,6 +107,7 @@ func (s *Server) Routes() http.Handler {
 	s.registerAuthRoutes(mux)
 	s.registerBillingRoutes(mux)
 	s.registerLiveRunRoutes(mux)
+	s.registerHistoryRoutes(mux)
 	s.registerAuthoringRoutes(mux)
 	s.registerLLMRoutes(mux)
 	s.registerDuelRoutes(mux)

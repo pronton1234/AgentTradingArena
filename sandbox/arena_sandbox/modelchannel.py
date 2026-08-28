@@ -74,6 +74,48 @@ def receive(fd: int) -> dict | None:
         return None
 
 
+# What a message on this channel is for. Absent means a model call, so a child
+# from an older build still gets answered.
+KIND_MODEL = "model"
+KIND_HISTORY = "history"
+
+
+def fetch_history(symbol: str, bars: int, agent_id: int, session_id: str) -> list[dict]:
+    """Ask the supervisor for bars on one symbol. Returns [] if anything fails.
+
+    Note what is *not* a parameter: the moment being decided. The agent does not
+    say how far back "back" is measured from, because the agent is the thing
+    that benefits from getting it wrong. The supervisor supplies it from the job
+    the platform sent, and the platform refuses anything at or after it.
+
+    Same silence-on-failure contract as ask_model: a strategy must not crash
+    because a lookup was unavailable.
+    """
+    raw_fd = os.environ.get(FD_ENV)
+    if not raw_fd:
+        return []
+    try:
+        fd = int(raw_fd)
+    except ValueError:
+        return []
+
+    try:
+        send(fd, {
+            "type": KIND_HISTORY,
+            "symbol": str(symbol)[:32],
+            "bars": max(1, min(int(bars), 400)),
+            "agent_id": agent_id,
+            "session_id": session_id,
+        })
+        reply = receive(fd)
+    except (OSError, ValueError):
+        return []
+    if not reply:
+        return []
+    rows = reply.get("bars")
+    return rows if isinstance(rows, list) else []
+
+
 def ask(prompt: str, max_tokens: int, agent_id: int, session_id: str) -> str:
     """Called from inside the agent's process. Returns "" if anything goes wrong.
 
@@ -91,6 +133,7 @@ def ask(prompt: str, max_tokens: int, agent_id: int, session_id: str) -> str:
 
     try:
         send(fd, {
+            "type": KIND_MODEL,
             "prompt": prompt[:8000],
             "max_tokens": max(1, min(int(max_tokens), 1024)),
             "agent_id": agent_id,

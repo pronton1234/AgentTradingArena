@@ -277,3 +277,43 @@ func TestHealthPassesAgainstAHealthyService(t *testing.T) {
 		t.Fatalf("health: %v", err)
 	}
 }
+
+// The history callback is anchored to the decision's own timestamp, taken from
+// the bundle before the code runs. An agent that rewrites its own request
+// cannot move it, because by then this has already been read.
+func TestDecisionAnchorComesFromTheBundle(t *testing.T) {
+	ts, interval := decisionAnchor(map[string]any{
+		"ts":       int64(1735689600000000000),
+		"interval": "1h",
+	})
+	if ts != 1735689600000000000 {
+		t.Fatalf("ts = %d", ts)
+	}
+	if interval != "1h" {
+		t.Fatalf("interval = %q", interval)
+	}
+}
+
+// Failing closed costs an agent a lookup. Failing open would let it read the
+// future, so an unrecognisable bundle yields nothing rather than "now".
+func TestAnUnreadableBundleAnchorsToNothing(t *testing.T) {
+	for name, request := range map[string]any{
+		"no timestamp":  map[string]any{"agent_id": 1},
+		"not an object": "hello",
+		"nil":           nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ts, _ := decisionAnchor(request)
+			if ts != 0 {
+				t.Fatalf("anchored to %d, which would serve history from somewhere", ts)
+			}
+		})
+	}
+}
+
+func TestIntervalDefaultsToDaily(t *testing.T) {
+	_, interval := decisionAnchor(map[string]any{"ts": int64(1)})
+	if interval != "1d" {
+		t.Fatalf("interval = %q", interval)
+	}
+}

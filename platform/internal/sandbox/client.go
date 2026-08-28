@@ -96,6 +96,14 @@ type runRequest struct {
 	// request cannot name somebody else's account.
 	AgentID        int64   `json:"agent_id,omitempty"`
 	TimeoutSeconds float64 `json:"timeout_seconds,omitempty"`
+	// AsOf is the moment being decided, in nanoseconds, for a history callback.
+	//
+	// Beside the code for the same reason AgentID is: read out of the request,
+	// an agent that rewrites its own bundle could claim a later "now" and be
+	// served bars from its own future. Every backtest on the platform depends
+	// on this number not coming from the thing being tested.
+	AsOf     int64  `json:"as_of,omitempty"`
+	Interval string `json:"interval,omitempty"`
 }
 
 // runResponse is what it returns. A failed decision is a 200 with ok=false:
@@ -120,6 +128,11 @@ func (c *Client) Run(ctx context.Context, agentID int64, code string, request an
 	started := time.Now()
 
 	payload := runRequest{Code: code, Request: request, AgentID: agentID}
+	// Read the decision's own timestamp out of the bundle we are about to send,
+	// so a history callback is anchored to the moment being decided rather than
+	// to wall-clock now. Doing it here, before the code runs, is what stops the
+	// code from influencing it.
+	payload.AsOf, payload.Interval = decisionAnchor(request)
 	if budget > 0 {
 		payload.TimeoutSeconds = budget.Seconds()
 	}
@@ -197,4 +210,28 @@ func snippet(raw []byte) string {
 		return s[:max] + "…"
 	}
 	return s
+}
+
+// decisionAnchor extracts when a decision is being made, for the history
+// callback.
+//
+// Tolerant by design: a request shape it does not recognise yields zero, and
+// zero means the sandbox serves no history at all. Failing closed here costs an
+// agent a lookup; failing open would let it read the future.
+func decisionAnchor(request any) (int64, string) {
+	raw, err := json.Marshal(request)
+	if err != nil {
+		return 0, ""
+	}
+	var bundle struct {
+		Ts       int64  `json:"ts"`
+		Interval string `json:"interval"`
+	}
+	if err := json.Unmarshal(raw, &bundle); err != nil {
+		return 0, ""
+	}
+	if bundle.Interval == "" {
+		bundle.Interval = "1d"
+	}
+	return bundle.Ts, bundle.Interval
 }

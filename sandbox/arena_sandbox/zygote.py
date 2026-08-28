@@ -102,7 +102,7 @@ def _run_child(job: dict, write_fd: int, model_fd: int | None) -> None:
     # holds the platform's address and the shared secret, and a fork inherits
     # its parent's environment. The child has a descriptor instead, which is
     # all it needs and grants nothing on its own.
-    for name in ("ARENA_PLATFORM_BROKER_URL", "ARENA_SANDBOX_TOKEN"):
+    for name in ("ARENA_PLATFORM_BROKER_URL", "ARENA_PLATFORM_HISTORY_URL", "ARENA_SANDBOX_TOKEN"):
         os.environ.pop(name, None)
 
     if model_fd is not None:
@@ -237,6 +237,22 @@ def _serve_model_call(model_fd: int, job: dict) -> None:
     request = modelchannel.receive(model_fd)
     if request is None:
         return  # the child closed the channel, or sent nonsense
+
+    # Absent type means a model call: a child from an older build is still
+    # answered rather than left waiting on a read that never returns.
+    kind = str(request.get("type") or modelchannel.KIND_MODEL)
+
+    if kind == modelchannel.KIND_HISTORY:
+        reply: dict = {"bars": []}
+        try:
+            reply = {"bars": _fetch_history(request, job)}
+        except Exception:
+            reply = {"bars": []}
+        try:
+            modelchannel.send(model_fd, reply)
+        except (OSError, ValueError):
+            pass
+        return
 
     text = ""
     try:
@@ -382,3 +398,63 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# HISTORY_BUDGET is how many symbols one decision may look up.
+#
+# The callback is for a closer look at a shortlist. Without a cap, an agent
+# could reassemble a five-hundred-symbol universe one request at a time and
+# reintroduce exactly the cost the screening row exists to avoid.
+HISTORY_BUDGET = 25
+
+_history_used = 0
+
+
+def reset_history_budget() -> None:
+    """Called between decisions. Each one gets its own allowance."""
+    global _history_used
+    _history_used = 0
+
+
+def _fetch_history(request: dict, job: dict) -> list[dict]:
+    """Answer one history() from the running decision.
+
+    The moment being decided comes from `job`, which the platform sent, and
+    never from `request`, which the agent controls. That is the whole of the
+    lookahead guard on this side: an agent cannot ask to see further forward
+    than the decision it is making, because it is not the one saying when that
+    is.
+    """
+    import urllib.request
+
+    global _history_used
+    if _history_used >= HISTORY_BUDGET:
+        return []
+    _history_used += 1
+
+    url = os.environ.get("ARENA_PLATFORM_HISTORY_URL", "")
+    token = os.environ.get("ARENA_SANDBOX_TOKEN", "")
+    as_of = int(job.get("as_of") or 0)
+    if not url or not token or as_of <= 0:
+        # No as_of means the platform did not tell us when "now" is. Returning
+        # nothing is the only safe answer; guessing would be guessing about the
+        # future.
+        return []
+
+    payload = json.dumps({
+        "symbol": str(request.get("symbol") or "")[:32],
+        "interval": str(job.get("interval") or "1d"),
+        "bars": int(request.get("bars") or 200),
+        "as_of": as_of,
+    }).encode()
+
+    http = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json", "X-Arena-Sandbox-Token": token},
+        method="POST",
+    )
+    with urllib.request.urlopen(http, timeout=10) as response:
+        body = json.loads(response.read(4 << 20))
+    rows = body.get("bars")
+    return rows if isinstance(rows, list) else []

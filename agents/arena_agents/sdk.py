@@ -101,11 +101,42 @@ def technicals(state: AgentState, symbol: str) -> dict[str, float | None]:
 
 
 def history(state: AgentState, symbol: str, bars: int = 50) -> list[dict[str, float]]:
-    """Recent OHLCV bars, oldest first."""
+    """Recent OHLCV bars, oldest first.
+
+    Bars for what you hold arrive with the decision. For anything else — a name
+    off the screen you want a closer look at — they are fetched on demand, which
+    is what makes choosing from hundreds of symbols possible without shipping
+    hundreds of histories every tick.
+
+    You cannot see past the moment you are deciding. The window is anchored by
+    the platform, not by this call, so there is no argument here that could ask
+    for tomorrow.
+
+    Returns [] if a symbol has no cached bars, and stops answering after
+    twenty-five lookups in one decision: the callback is for a shortlist, not
+    for reassembling the universe one request at a time.
+    """
     for name, series in state["request"].history:
         if name == symbol:
             return [b.model_dump() for b in series[-bars:]]
-    return []
+
+    # Not in the bundle. Ask the supervisor, which is outside the sandbox and is
+    # the only thing that knows when "now" is.
+    try:
+        from arena_sandbox import modelchannel
+    except ImportError:
+        # Running outside a sandbox — a validation smoke run, or the test
+        # suite. There is nothing to call back to, and [] is the honest answer.
+        return []
+
+    request = state["request"]
+    rows = modelchannel.fetch_history(
+        symbol,
+        bars,
+        agent_id=getattr(request, "agent_id", 0) or 0,
+        session_id=getattr(request, "session_id", "") or "",
+    )
+    return rows[-bars:] if rows else []
 
 
 def book(state: AgentState, symbol: str, depth: int = 5) -> dict[str, list]:

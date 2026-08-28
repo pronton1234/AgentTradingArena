@@ -282,6 +282,7 @@ func run() error {
 		Broker:       broker,
 		SecretBox:    secretBox,
 		SandboxToken: cfg.SandboxToken,
+		DataDir:      cfg.DataDir,
 		RepoRoot:     cfg.RepoRoot,
 		Duels:        duels,
 		// 120 authenticated requests a minute per key: enough for an owner to
