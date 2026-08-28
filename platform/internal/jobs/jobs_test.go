@@ -153,3 +153,31 @@ func TestSessionIDsAreUniqueAndSortable(t *testing.T) {
 		seen[id] = true
 	}
 }
+
+// The builder's loop is describe, watch, change, watch. Requiring a save
+// between each turn would make every experiment permanent, so a run can carry
+// code that has never been stored.
+func TestABacktestCanRunUnsavedCode(t *testing.T) {
+	req := Request{
+		Symbols:  []string{"BTC-USD"},
+		Interval: "1d",
+		Agents:   []RequestAgent{{Name: "draft", Code: "def build(): pass"}},
+	}
+	// Validation must accept it without a name-and-strategy or an agent_id.
+	if err := validateRequest(&req); err != nil {
+		t.Fatalf("refused a draft: %v", err)
+	}
+}
+
+// And the old requirement still holds for everything else: an agent with
+// neither an id, nor code, nor a strategy is not runnable.
+func TestAnAgentWithNothingToRunIsRefused(t *testing.T) {
+	req := Request{
+		Symbols:  []string{"BTC-USD"},
+		Interval: "1d",
+		Agents:   []RequestAgent{{Name: "nameless"}},
+	}
+	if err := validateRequest(&req); err == nil {
+		t.Fatal("accepted an agent with nothing to run")
+	}
+}

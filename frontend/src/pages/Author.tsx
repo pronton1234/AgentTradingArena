@@ -16,6 +16,7 @@ import { GraphLegend, GraphView } from "../components/GraphView";
 import { ApiError, api } from "../api/client";
 import { UpgradePrompt } from "../components/UpgradePrompt";
 import { BuildChat } from "../components/BuildChat";
+import { BuildPreview } from "../components/BuildPreview";
 import type { AgentVersion, AuthoredAgent, BuildTurn, SavedAgent } from "../api/types";
 
 
@@ -405,6 +406,12 @@ function Workbench({
                 <GraphLegend />
               </div>
             )}
+          </div>
+        </Panel>
+
+        <Panel title="How it does">
+          <div style={{ padding: "10px 12px 12px" }}>
+            <BuildPreview code={code} ok={Boolean(result?.ok)} />
           </div>
         </Panel>
 

@@ -420,7 +420,10 @@ func (s *Server) createBacktest(w http.ResponseWriter, r *http.Request) {
 	}
 	custom := false
 	for _, a := range req.Agents {
-		if a.AgentID != 0 {
+		// Either an agent they saved, or code they are still writing. Both are
+		// somebody's own work rather than a built-in demonstration, which is
+		// the line the free plan draws.
+		if a.AgentID != 0 || a.Code != "" {
 			custom = true
 		}
 	}

@@ -93,6 +93,14 @@ type RequestAgent struct {
 	Name     string          `json:"name"`
 	Strategy string          `json:"strategy"`
 	Config   json.RawMessage `json:"config,omitempty"`
+	// Code runs an agent that has not been saved.
+	//
+	// The builder needs this: the loop is describe, watch, change, watch, and
+	// requiring a save between each turn would make every experiment permanent.
+	// It runs in the sandbox like any authored agent — the same containment,
+	// the same limits — and nothing is stored.
+	Code string `json:"code,omitempty"`
+
 	// AgentID names an agent this platform already knows: somebody's authored
 	// Python, or a registered webhook. When set, the rest is resolved from
 	// storage and the code is sent to the sandbox with every decision.
@@ -157,38 +165,44 @@ func NewQueue(st store.Store, runner *engineproc.Runner, resolver Resolver, opts
 }
 
 // Submit validates a request and queues it, returning the new session.
-func (q *Queue) Submit(ctx context.Context, req Request) (*model.Session, error) {
+// validateRequest checks and normalises a run before anything is stored.
+//
+// Extracted from Submit so the rules can be exercised without a database. It
+// edits the request in place: a named universe becomes its members, and a
+// missing interval or capital becomes the default, so everything downstream
+// sees one shape.
+func validateRequest(req *Request) error {
 	// A named universe resolves to its members. Symbols stays the wire format
 	// below this point, so nothing downstream needs to know the difference.
 	if req.Universe != "" {
 		members, err := universe.Resolve(req.Universe)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		req.Symbols = members
 	}
 
 	if len(req.Symbols) == 0 {
-		return nil, fmt.Errorf("at least one symbol is required")
+		return fmt.Errorf("at least one symbol is required")
 	}
 	if len(req.Agents) == 0 {
-		return nil, fmt.Errorf("at least one agent is required")
+		return fmt.Errorf("at least one agent is required")
 	}
 	// The cap is on hand-picked baskets, not on universes. Somebody typing ten
 	// tickers is choosing a portfolio by hand; naming a universe is asking the
 	// agent to choose, which is the point.
 	if req.Universe == "" && len(req.Symbols) > 10 {
-		return nil, fmt.Errorf(
+		return fmt.Errorf(
 			"at most 10 hand-picked symbols; name a universe to let the agent choose from more")
 	}
 	if len(req.Agents) > 12 {
-		return nil, fmt.Errorf("at most 12 agents per backtest, got %d", len(req.Agents))
+		return fmt.Errorf("at most 12 agents per backtest, got %d", len(req.Agents))
 	}
 	// Bounds rather than a silent default: somebody who asked for an amount
 	// outside the range should be told, not quietly given a different run.
 	cash, err := billing.CheckCapital(req.StartingCash)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	req.StartingCash = cash
 	if req.Interval == "" {
@@ -197,7 +211,7 @@ func (q *Queue) Submit(ctx context.Context, req Request) (*model.Session, error)
 	switch req.Interval {
 	case "1m", "1h", "1d":
 	default:
-		return nil, fmt.Errorf("interval must be 1m, 1h or 1d; got %q", req.Interval)
+		return fmt.Errorf("interval must be 1m, 1h or 1d; got %q", req.Interval)
 	}
 	// An agent is identified either by a strategy the platform ships, or by an
 	// id it already knows. Requiring a name and a strategy for both rejected
@@ -206,21 +220,29 @@ func (q *Queue) Submit(ctx context.Context, req Request) (*model.Session, error)
 	seen := map[string]bool{}
 	seenID := map[int64]bool{}
 	for _, a := range req.Agents {
-		if a.AgentID == 0 && (a.Name == "" || a.Strategy == "") {
-			return nil, fmt.Errorf(
-				"each agent needs either an agent_id, or a name and a strategy")
+		if a.AgentID == 0 && a.Code == "" && (a.Name == "" || a.Strategy == "") {
+			return fmt.Errorf(
+				"each agent needs an agent_id, some code, or a name and a strategy")
 		}
 		if a.AgentID != 0 {
 			if seenID[a.AgentID] {
-				return nil, fmt.Errorf("agent %d appears twice", a.AgentID)
+				return fmt.Errorf("agent %d appears twice", a.AgentID)
 			}
 			seenID[a.AgentID] = true
 			continue
 		}
 		if seen[a.Name] {
-			return nil, fmt.Errorf("duplicate agent name %q", a.Name)
+			return fmt.Errorf("duplicate agent name %q", a.Name)
 		}
 		seen[a.Name] = true
+	}
+
+	return nil
+}
+
+func (q *Queue) Submit(ctx context.Context, req Request) (*model.Session, error) {
+	if err := validateRequest(&req); err != nil {
+		return nil, err
 	}
 
 	payload, err := json.Marshal(req)
@@ -399,6 +421,23 @@ func (q *Queue) buildJob(ctx context.Context, sess *model.Session, req Request) 
 // reason the engine takes a per-agent endpoint at all.
 func (q *Queue) agentSpec(ctx context.Context, id uint32, a RequestAgent) (AgentSpec, error) {
 	spec := AgentSpec{AgentID: id, Name: a.Name, Strategy: a.Strategy, Config: a.Config}
+
+	// Unsaved code, from the builder. Runs in the sandbox and is not stored.
+	if a.Code != "" {
+		if q.sandboxURL == "" {
+			return spec, fmt.Errorf("this deployment has nowhere safe to run agent code")
+		}
+		if spec.Name == "" {
+			spec.Name = "draft"
+		}
+		if spec.Strategy == "" {
+			spec.Strategy = "authored"
+		}
+		spec.Endpoint = strings.TrimRight(q.sandboxURL, "/")
+		spec.Config = mustJSON(map[string]any{"code": a.Code, "version": 0})
+		return spec, nil
+	}
+
 	if a.AgentID == 0 {
 		if spec.Strategy == "" {
 			return spec, fmt.Errorf("agent %q needs either a strategy or an agent_id", a.Name)
