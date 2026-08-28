@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { advance, buildTimeline, describeOutcome, frameInterval } from "./replay";
-import type { AgentResult, DuelReplay, DuelSide } from "../api/types";
+import {
+  advance,
+  buildRunTimeline,
+  buildTimeline,
+  describeOutcome,
+  frameInterval,
+  selectionAt,
+} from "./replay";
+import type { AgentResult, DuelReplay, DuelSide, Fill } from "../api/types";
 
 const DAY = 86_400_000_000_000;
 
@@ -242,5 +249,115 @@ describe("advancing playback by elapsed time", () => {
   it("is safe with nonsense input", () => {
     expect(advance(-5, 90)).toEqual({ bars: 0, remainder: 0 });
     expect(advance(100, 0)).toEqual({ bars: 0, remainder: 0 });
+  });
+});
+
+// --- the general timeline ---------------------------------------------------
+
+function agentResult(
+  overrides: Partial<AgentResult> & { equity: [number, number][] },
+): AgentResult {
+  return {
+    agent_id: 1,
+    agent_name: "test",
+    starting_cash: 100_000,
+    final_equity: overrides.equity.at(-1)?.[1] ?? 100_000,
+    equity_curve: overrides.equity.map(([ts, equity]) => ({
+      ts,
+      equity,
+      cash: equity,
+      gross_exposure: 0,
+      drawdown: 0,
+    })),
+    fills: [],
+    reasoning: [],
+    round_trips: [],
+    agent_vs_agent_fills: 0,
+    llm_calls: 0,
+    rejection_counts: {},
+    metrics: {} as AgentResult["metrics"],
+    ...overrides,
+  } as AgentResult;
+}
+
+describe("buildRunTimeline", () => {
+  it("carries one frame per bar for every agent", () => {
+    const a = agentResult({ equity: [[1, 100], [2, 110], [3, 120]] });
+    const b = agentResult({ equity: [[1, 100], [2, 90], [3, 95]], agent_id: 2 });
+
+    const t = buildRunTimeline([
+      { id: 1, label: "A", color: "red", result: a },
+      { id: 2, label: "B", color: "blue", result: b },
+    ]);
+
+    expect(t.frames).toHaveLength(3);
+    expect(t.frames[2]!.equity).toEqual([120, 95]);
+  });
+
+  // An agent that halted early holds its last equity rather than vanishing,
+  // because that is what actually happened to it.
+  it("uses the longest curve as the clock", () => {
+    const long = agentResult({ equity: [[1, 100], [2, 101], [3, 102], [4, 103]] });
+    const short = agentResult({ equity: [[1, 100], [2, 90]], agent_id: 2 });
+
+    const t = buildRunTimeline([
+      { id: 1, label: "A", color: "red", result: long },
+      { id: 2, label: "B", color: "blue", result: short },
+    ]);
+
+    expect(t.frames).toHaveLength(4);
+    expect(t.frames[3]!.equity[1]).toBe(90);
+  });
+
+  // At bar 90 you want everything said so far, not only what was said on bar 90.
+  it("accumulates reasoning rather than replacing it", () => {
+    const withTalk = agentResult({
+      equity: [[10, 100], [20, 101], [30, 102]],
+      reasoning: [
+        { ts: 10, agent_id: 1, agent_name: "a", tick: 1, thesis: "first", explanation: "", confidence: 0.5 },
+        { ts: 30, agent_id: 1, agent_name: "a", tick: 3, thesis: "second", explanation: "", confidence: 0.5 },
+      ] as AgentResult["reasoning"],
+    });
+
+    const t = buildRunTimeline([{ id: 1, label: "A", color: "red", result: withTalk }]);
+    expect(t.frames[0]!.reasoning[0]).toHaveLength(1);
+    expect(t.frames[1]!.reasoning[0]).toHaveLength(1);
+    expect(t.frames[2]!.reasoning[0]).toHaveLength(2);
+  });
+
+  it("survives a run with no bars", () => {
+    const empty = agentResult({ equity: [] });
+    const t = buildRunTimeline([{ id: 1, label: "A", color: "red", result: empty }]);
+    expect(t.frames).toEqual([]);
+    expect(t.timestamps).toEqual([]);
+  });
+
+  it("carries the baseline when one is given", () => {
+    const a = agentResult({ equity: [[1, 100], [2, 110]] });
+    const hold = agentResult({ equity: [[1, 100], [2, 105]], agent_id: 99 });
+
+    const t = buildRunTimeline([{ id: 1, label: "A", color: "red", result: a }], hold);
+    expect(t.frames[1]!.baseline).toBe(105);
+  });
+});
+
+describe("selectionAt", () => {
+  // "It returned 40%" says nothing about whether it found two good names and
+  // sat still or churned through thirty.
+  it("reports what was held, in the order first bought", () => {
+    const fills = [
+      { symbol: "AAPL" },
+      { symbol: "MSFT" },
+      { symbol: "AAPL" },
+      { symbol: "NVDA" },
+    ] as Fill[];
+
+    const { symbols, rotations } = selectionAt(fills);
+    expect(symbols).toEqual(["AAPL", "MSFT", "NVDA"]);
+    expect(rotations).toBe(4);
+  });
+
+  it("is empty before anything is bought", () => {
+    expect(selectionAt([])).toEqual({ symbols: [], rotations: 0 });
   });
 });

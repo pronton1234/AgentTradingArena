@@ -21,6 +21,7 @@ import { TradeLog } from "../components/TradeLog";
 import { ReasoningFeed } from "../components/ReasoningFeed";
 import { TERMS, Tooltip } from "../components/Tooltip";
 import { identityFor } from "../lib/agents";
+import { DecisionReplay } from "../components/DecisionReplay";
 import { Notice } from "./LiveArena";
 import { compactMoney, money, percent, shortDate, signColor } from "../lib/format";
 
@@ -310,6 +311,29 @@ export function BacktestResult({ id, onBack }: Props) {
           includeY={result.starting_cash}
           yFormat={compactMoney}
           xFormat={shortDate}
+        />
+      </div>
+
+      {/* watch it decide */}
+      <div style={{ padding: "20px 26px", borderBottom: "1px solid var(--rule)" }}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 12 }}>
+          <span className="serif" style={{ fontSize: 19 }}>
+            Watch it decide
+          </span>
+          <span className="label">
+            what it owned, and what it said, bar by bar
+          </span>
+        </div>
+        <DecisionReplay
+          agents={result.agents.map((a) => ({
+            id: a.agent_id,
+            label: a.agent_name,
+            color: identityFor(a.agent_name).color,
+            result: a,
+          }))}
+          baseline={result.baseline}
+          startingCash={result.starting_cash}
+          height={230}
         />
       </div>
 

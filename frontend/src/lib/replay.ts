@@ -183,3 +183,107 @@ export function describeOutcome(replay: DuelReplay, challengerName: string, oppo
   const winner = replay.outcome === "challenger_wins" ? challengerName : opponentName;
   return `${winner} won by ${margin.toFixed(1)} percentage points.`;
 }
+
+// --- any run, any number of agents ------------------------------------------
+
+/**
+ * One agent in a replay.
+ *
+ * The duel timeline above is the two-agent case with the sides named. This is
+ * the general one: a backtest has one agent or five, and the builder's preview
+ * has whichever is being written right now.
+ */
+export interface RunAgent {
+  id: number;
+  label: string;
+  color: string;
+  result: AgentResult;
+}
+
+/** What was true at one bar, for every agent at once. */
+export interface RunFrame {
+  index: number;
+  ts: number;
+  /** Equity per agent, in the order they were given. */
+  equity: number[];
+  /** Buy-and-hold at this bar, when a baseline was supplied. */
+  baseline?: number;
+  /** Everything each agent had said up to and including this bar. */
+  reasoning: ReasoningEvent[][];
+  fills: Fill[][];
+}
+
+export interface RunTimeline {
+  timestamps: number[];
+  frames: RunFrame[];
+}
+
+/**
+ * Build a scrubbable timeline from a finished run.
+ *
+ * Same trade as the duel version: everything is already in memory, so a frame
+ * is a lookup rather than a computation, and scrubbing backwards costs exactly
+ * what scrubbing forwards does. Building the index once is what keeps a
+ * thousand-bar replay from re-filtering every fill on every frame.
+ */
+export function buildRunTimeline(agents: RunAgent[], baseline?: AgentResult): RunTimeline {
+  // The longest curve defines the clock. Agents that halted early simply hold
+  // their last equity, which is what actually happened to them.
+  const timestamps =
+    agents
+      .map((a) => a.result.equity_curve.map((p) => p.ts))
+      .reduce<number[]>((longest, curve) => (curve.length > longest.length ? curve : longest), []) ??
+    [];
+
+  if (timestamps.length === 0) {
+    return { timestamps: [], frames: [] };
+  }
+
+  const equity = agents.map((a) => alignTo(timestamps, a.result));
+  const reasoning = agents.map((a) => bucket(timestamps, a.result.reasoning, (e) => e.ts));
+  const fills = agents.map((a) => bucket(timestamps, a.result.fills, (f) => f.ts));
+  const baselineEquity = baseline ? alignTo(timestamps, baseline) : undefined;
+
+  // Reasoning and fills accumulate: at bar 90 you want everything said so far,
+  // not only what was said on bar 90. Built cumulatively here rather than
+  // sliced per frame, which would be quadratic over a long run.
+  const seenReasoning = agents.map<ReasoningEvent[]>(() => []);
+  const seenFills = agents.map<Fill[]>(() => []);
+
+  const frames: RunFrame[] = timestamps.map((ts, i) => {
+    agents.forEach((_, a) => {
+      seenReasoning[a] = seenReasoning[a]!.concat(reasoning[a]![i] ?? []);
+      seenFills[a] = seenFills[a]!.concat(fills[a]![i] ?? []);
+    });
+    return {
+      index: i,
+      ts,
+      equity: agents.map((_, a) => equity[a]![i] ?? a),
+      baseline: baselineEquity?.[i],
+      reasoning: seenReasoning.map((r) => r.slice()),
+      fills: seenFills.map((f) => f.slice()),
+    };
+  });
+
+  return { timestamps, frames };
+}
+
+/**
+ * Which symbols an agent held by a given frame, and how often it changed its
+ * mind.
+ *
+ * The question a universe makes worth asking. "It returned 40%" says nothing
+ * about whether it found two good names and sat still or churned through
+ * thirty; those are different strategies with the same number.
+ */
+export function selectionAt(fills: Fill[]): { symbols: string[]; rotations: number } {
+  const order: string[] = [];
+  const seen = new Set<string>();
+  for (const f of fills) {
+    if (!seen.has(f.symbol)) {
+      seen.add(f.symbol);
+      order.push(f.symbol);
+    }
+  }
+  return { symbols: order, rotations: fills.length };
+}
