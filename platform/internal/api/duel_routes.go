@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/pronton1234/agent-trading-arena/platform/internal/duel"
 	"github.com/pronton1234/agent-trading-arena/platform/internal/elo"
@@ -99,6 +100,9 @@ type challengeRequest struct {
 	OpponentID   int64  `json:"opponent_id"`
 	Market       string `json:"market"`
 	Interference bool   `json:"interference"`
+	// Which pool the twenty-five names are drawn from: tech, energy, finance,
+	// healthcare, crypto. Empty means the whole market for the class.
+	Sector string `json:"sector,omitempty"`
 	// Leave the opponent out and set this to be paired by rating.
 	AutoPair bool `json:"auto_pair"`
 }
@@ -165,6 +169,7 @@ func (s *Server) startDuel(w http.ResponseWriter, r *http.Request) {
 		OpponentID:   opponentID,
 		Market:       market,
 		Interference: body.Interference,
+		Sector:       strings.ToLower(strings.TrimSpace(body.Sector)),
 	})
 	if err != nil {
 		status := http.StatusInternalServerError

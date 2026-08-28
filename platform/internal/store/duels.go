@@ -136,10 +136,10 @@ func (s *SQLite) CreateDuel(ctx context.Context, d *model.Duel) error {
 	}
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO duels (id, market, seed, challenger_id, opponent_id, interference,
-		                    status, created_at)
-		 VALUES (?,?,?,?,?,?,?,?)`,
+		                    sector, status, created_at)
+		 VALUES (?,?,?,?,?,?,?,?,?)`,
 		d.ID, d.Market, d.Seed, d.ChallengerID, d.OpponentID, interference,
-		d.Status, d.CreatedAt.UnixNano())
+		d.Sector, d.Status, d.CreatedAt.UnixNano())
 	return err
 }
 
@@ -161,7 +161,7 @@ func (s *SQLite) FailDuel(ctx context.Context, id, reason string) error {
 	return err
 }
 
-const duelColumns = `id, market, seed, challenger_id, opponent_id, interference, status,
+const duelColumns = `id, market, seed, challenger_id, opponent_id, interference, sector, status,
 	outcome, margin, from_ts, to_ts, error, created_at, finished_at`
 
 func scanDuel(row interface{ Scan(...any) error }) (*model.Duel, error) {
@@ -169,7 +169,7 @@ func scanDuel(row interface{ Scan(...any) error }) (*model.Duel, error) {
 	var interference int
 	var created, finished int64
 	err := row.Scan(&d.ID, &d.Market, &d.Seed, &d.ChallengerID, &d.OpponentID,
-		&interference, &d.Status, &d.Outcome, &d.Margin, &d.FromTs, &d.ToTs,
+		&interference, &d.Sector, &d.Status, &d.Outcome, &d.Margin, &d.FromTs, &d.ToTs,
 		&d.Error, &created, &finished)
 	if err != nil {
 		return nil, err

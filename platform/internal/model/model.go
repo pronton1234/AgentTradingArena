@@ -368,8 +368,11 @@ type Duel struct {
 	ChallengerID int64  `json:"challenger_id"`
 	OpponentID   int64  `json:"opponent_id"`
 	// Whether the two shared an order book and could fill each other.
-	Interference bool   `json:"interference"`
-	Status       string `json:"status"`
+	Interference bool `json:"interference"`
+	// Which pool the duel's twenty-five names were drawn from. Empty means the
+	// whole market for the class.
+	Sector string `json:"sector,omitempty"`
+	Status string `json:"status"`
 	// "challenger_wins", "opponent_wins" or "draw".
 	Outcome string  `json:"outcome,omitempty"`
 	Margin  float64 `json:"margin"`

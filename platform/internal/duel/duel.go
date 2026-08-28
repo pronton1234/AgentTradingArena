@@ -102,6 +102,9 @@ type Request struct {
 	// Whether the two share an order book. The challenger's choice: a market
 	// maker wants it on, and something that telegraphs its intentions does not.
 	Interference bool `json:"interference"`
+	// Sector narrows the pool the duel's universe is drawn from: tech, energy,
+	// finance, healthcare, crypto. Empty means the whole market for the class.
+	Sector string `json:"sector,omitempty"`
 	// Zero means pick one, which is the normal case. A caller may supply one
 	// to reproduce a previous duel exactly.
 	Seed int64 `json:"seed"`
@@ -149,6 +152,7 @@ func (s *Service) Fight(ctx context.Context, req Request) (*Result, error) {
 		ChallengerID: req.ChallengerID,
 		OpponentID:   req.OpponentID,
 		Interference: req.Interference,
+		Sector:       req.Sector,
 		Status:       "running",
 		CreatedAt:    time.Now().UTC(),
 	}
@@ -333,7 +337,7 @@ func (s *Service) buildJob(
 
 	return engineJob{
 		DuelID:       record.ID,
-		Symbols:      s.symbolsFor(market),
+		Symbols:      s.symbolsFor(market, record.Sector, record.Seed),
 		Interval:     "1d",
 		Seed:         record.Seed,
 		WindowBars:   WindowBars,
@@ -386,21 +390,43 @@ func (s *Service) spec(ctx context.Context, a *model.Agent) (agentSpec, error) {
 }
 
 // symbolsFor picks the instruments a market's duels are fought over.
-func (s *Service) symbolsFor(market elo.Market) []symbolSpec {
-	switch market {
-	case elo.Equity:
+// symbolsFor is the universe a duel is fought over: twenty-five names drawn
+// from the challenger's chosen sector by the duel's own seed.
+//
+// A duel used to be one symbol — AAPL or BTC-USD — which made it largely a coin
+// flip on that year of that stock. Choosing what to own is most of the skill,
+// so the rating should be measuring it.
+func (s *Service) symbolsFor(market elo.Market, sector string, seed int64) []symbolSpec {
+	class := "equity"
+	if market == elo.Crypto {
+		class = "crypto"
+	}
+
+	drawn := drawSymbols(s.DataDir, market, sector, seed, DuelSymbols)
+	if len(drawn) == 0 {
+		// Nothing cached for that sector. Falling back to a single liquid name
+		// keeps duels working on a deployment whose cache has not been warmed,
+		// rather than failing with nothing to trade.
+		fallback := "AAPL"
+		if market == elo.Crypto {
+			fallback = "BTC-USD"
+		}
 		return []symbolSpec{{
-			Symbol: "AAPL",
-			Path:   filepath.Join(s.DataDir, "AAPL-1d.csv"),
-			Class:  "equity",
-		}}
-	default:
-		return []symbolSpec{{
-			Symbol: "BTC-USD",
-			Path:   filepath.Join(s.DataDir, "BTC-USD-1d.csv"),
-			Class:  "crypto",
+			Symbol: fallback,
+			Path:   filepath.Join(s.DataDir, fallback+"-1d.csv"),
+			Class:  class,
 		}}
 	}
+
+	out := make([]symbolSpec, 0, len(drawn))
+	for _, symbol := range drawn {
+		out = append(out, symbolSpec{
+			Symbol: symbol,
+			Path:   filepath.Join(s.DataDir, symbol+"-1d.csv"),
+			Class:  class,
+		})
+	}
+	return out
 }
 
 func score(outcome string) float64 {

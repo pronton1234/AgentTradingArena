@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -472,8 +473,8 @@ func TestEachMarketUsesItsOwnInstrument(t *testing.T) {
 	st := newFakeStore()
 	s := service(t, st, stubEngine(t, "draw", 0))
 
-	crypto := s.symbolsFor(elo.Crypto)
-	equity := s.symbolsFor(elo.Equity)
+	crypto := s.symbolsFor(elo.Crypto, "", 1)
+	equity := s.symbolsFor(elo.Equity, "", 1)
 	if crypto[0].Class != "crypto" || !strings.Contains(crypto[0].Symbol, "BTC") {
 		t.Errorf("crypto duels use %+v", crypto)
 	}
@@ -540,5 +541,86 @@ func TestAWebhookAgentWithNoURLIsRefused(t *testing.T) {
 		ChallengerID: 1, OpponentID: 2, Market: elo.Crypto,
 	}); err == nil {
 		t.Fatal("a webhook agent with no URL accepted a duel")
+	}
+}
+
+// Both agents face the identical universe, drawn by the duel's own seed.
+//
+// That is what makes the draw fair: neither side is advantaged by it, the
+// challenger cannot foresee it and enter an agent tuned to those names, and the
+// same seed reproduces the same duel so a disputed result can be re-run rather
+// than argued about.
+func TestTheUniverseIsDrawnFromTheSeed(t *testing.T) {
+	dir := t.TempDir()
+	// Twelve cached names to draw from.
+	for _, sym := range []string{
+		"AAPL", "MSFT", "NVDA", "GOOGL", "META", "AVGO",
+		"ORCL", "CRM", "AMD", "ADBE", "CSCO", "ACN",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, sym+"-1d.csv"), []byte("Date\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	first := drawSymbols(dir, elo.Equity, "tech", 424242, 5)
+	again := drawSymbols(dir, elo.Equity, "tech", 424242, 5)
+	other := drawSymbols(dir, elo.Equity, "tech", 999999, 5)
+
+	if len(first) != 5 {
+		t.Fatalf("drew %d names, want 5: %v", len(first), first)
+	}
+	if !slices.Equal(first, again) {
+		t.Fatalf("the same seed drew a different universe:\n  %v\n  %v", first, again)
+	}
+	if slices.Equal(first, other) {
+		t.Fatalf("two different seeds drew the same universe: %v", first)
+	}
+}
+
+// A name with no cached bars would be traded as if it had no price. A duel
+// fought over a smaller universe than it claims is a duel reporting the wrong
+// thing.
+func TestOnlyCachedSymbolsAreDrawn(t *testing.T) {
+	dir := t.TempDir()
+	for _, sym := range []string{"AAPL", "MSFT", "NVDA"} {
+		if err := os.WriteFile(filepath.Join(dir, sym+"-1d.csv"), []byte("Date\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	drawn := drawSymbols(dir, elo.Equity, "tech", 7, 25)
+	if len(drawn) != 3 {
+		t.Fatalf("drew %d from a cache of 3: %v", len(drawn), drawn)
+	}
+	for _, s := range drawn {
+		if _, err := os.Stat(filepath.Join(dir, s+"-1d.csv")); err != nil {
+			t.Errorf("drew %s, which has no bars", s)
+		}
+	}
+}
+
+// An empty cache must not produce an empty duel: falling back to one liquid
+// name keeps duels working on a deployment nobody has warmed.
+func TestAnUnwarmedCacheFallsBackRatherThanTradingNothing(t *testing.T) {
+	st := newFakeStore()
+	s := service(t, st, stubEngine(t, "draw", 0))
+	s.DataDir = t.TempDir()
+
+	symbols := s.symbolsFor(elo.Equity, "tech", 1)
+	if len(symbols) == 0 {
+		t.Fatal("a duel with nothing to trade")
+	}
+}
+
+// A typo in an optional field should not refuse a duel.
+func TestAnUnknownSectorFallsBackToTheWholeMarket(t *testing.T) {
+	if got := SectorFor(elo.Equity, "definitely-not-a-sector"); got != "us-large-cap" {
+		t.Errorf("unknown equity sector resolved to %q", got)
+	}
+	if got := SectorFor(elo.Crypto, ""); got != "crypto-majors" {
+		t.Errorf("empty crypto sector resolved to %q", got)
+	}
+	if got := SectorFor(elo.Equity, "technology"); got != "tech" {
+		t.Errorf("a synonym did not resolve: %q", got)
 	}
 }

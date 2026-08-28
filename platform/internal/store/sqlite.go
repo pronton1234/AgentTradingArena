@@ -302,6 +302,9 @@ var addedColumns = []struct{ table, column, definition string }{
 	// Zero means "before this column existed, or nobody signed in", and those
 	// runs are deliberately not charged to anybody.
 	{"sessions", "owner_user_id", "INTEGER NOT NULL DEFAULT 0"},
+	// Which pool a duel's universe was drawn from. Older duels were fought over
+	// a single hard-coded symbol and have no sector, which is what empty means.
+	{"duels", "sector", "TEXT NOT NULL DEFAULT ''"},
 }
 
 func (s *SQLite) migrate(ctx context.Context) error {
